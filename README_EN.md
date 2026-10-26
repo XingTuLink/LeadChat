@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python"/>
   <img src="https://img.shields.io/badge/FastAPI-0.110+-green.svg" alt="FastAPI"/>
   <img src="https://img.shields.io/badge/docker-ready-green.svg" alt="Docker"/>
-  <img src="https://img.shields.io/badge/version-0.6.3-orange.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-0.6.4-orange.svg" alt="Version"/>
 </p>
 
 **Embed an AI assistant into any web system with one line of code — conversational AI that connects users with your business.**
@@ -35,7 +35,7 @@ Wiring AI into an existing web system usually means building a chat UI, conversa
 
 - **One-line embed**: a single vanilla-JS file, no runtime dependencies, Shadow DOM isolation, automatic API-origin inference;
 - **Configurable AI assistants**: general Q&A, customer support, internal Copilot, requirement intake and sales-lead capture are separate Assistants, each with its own instructions, collection fields, context whitelist, look & feel and embed snippet;
-- **RAG knowledge base**: upload documents and the AI answers from real materials with cited sources;
+- **RAG knowledge base**: upload documents and the AI answers from real materials with cited sources; documents can be shared globally or assigned to a specific assistant, so each assistant retrieves only what it should see;
 - **Business data interaction (Business Data)**: depending on the scenario, an Assistant can understand and persist structured business information from the conversation — names, phone numbers, order IDs, issue types, budgets, etc. Field types and required rules are yours to define; the LLM extracts values naturally, asks for missing ones, and stores complete records silently. No forms needed;
 - **Host business context (Web Context)**: pass the current page, record ID or user plan as flat context so answers fit the situation; server-side whitelisting and type sanitization keep the prompt-injection surface small;
 - **Two interaction modes**: ASK (pure Q&A, the default) and COLLECT (structured data capture per configuration).
@@ -49,12 +49,13 @@ Wiring AI into an existing web system usually means building a chat UI, conversa
 - **Unified Collected Data store** — lead / ticket / requirement / appointment / custom types all go into one `collected_data` table
 - **Web Context injection** — pass host-system context through `LeadChat.init({ context: {...} })`; whitelisted keys are injected into the prompt as a business-context block; only flat scalar values are accepted (nested/oversized values rejected)
 - **Conversation lifecycle** — auto-close after idle timeout (configurable), manual close, automatic unbinding of collected data on deletion
+- **Webhook events** — per-assistant JSON POST for conversation created / first message / data captured / conversation closed; selectable subscriptions, exponential-backoff retries, full delivery logging; every envelope carries a unique ID for idempotent de-duplication
 
 ### Chat & Knowledge
 
 - **Streaming chat (SSE)** — replies render token by token; the widget automatically falls back to plain requests when a proxy blocks SSE, and the non-streaming API stays available
 - **Markdown rendering** — headings, bold text, lists, quotes, tables and inline/fenced code in AI replies are formatted in both the widget and the admin conversation viewer (HTML is escaped first — injection-safe)
-- **RAG knowledge base** — PDF / DOCX / TXT / MD supported, with automatic parsing, chunking and vectorization (ChromaDB); answers come with cited sources. A built-in local embedding model means zero configuration and zero extra API cost
+- **RAG knowledge base** — PDF / DOCX / TXT / MD supported, with automatic parsing, chunking and vectorization (ChromaDB); answers come with cited sources. A built-in local embedding model means zero configuration and zero extra API cost. Documents can be shared globally or assigned to an assistant, and each assistant chooses "shared + own" or "own only" as its knowledge scope (v0.6.4)
 - **Proactive engagement** — welcome message plus a timed auto-popup greeting bubble (copy and delay both configurable)
 
 ### Widget
@@ -196,10 +197,10 @@ After startup, open the admin panel, pick a public or private model service unde
 
 ```html
 <!-- Default assistant: no assistant attribute -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.3"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
 
 <!-- Specific assistant: add data-assistant. The admin "Assistants" list gives you a copyable embed code per assistant -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.3" data-assistant="support"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4" data-assistant="support"></script>
 ```
 
 Each assistant has its own prompt, welcome message, auto-popup, appearance and collection rules (unset items inherit global settings). So **one LeadChat instance can serve many websites/systems at once**: different sites can embed different assistants, or share the same one. An unknown or disabled id silently falls back to the default assistant.
@@ -219,7 +220,7 @@ Each assistant has its own prompt, welcome message, auto-popup, appearance and c
     }
   }]);
 </script>
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.3"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
 <script>
   // Context can be updated at runtime (e.g. after SPA route changes)
   LeadChat.setContext({ page: "/orders/O-002", order_id: "O-002" });
@@ -240,8 +241,11 @@ Mount different assistants on different pages: `support` on after-sales pages, `
 | `LeadChat.close()` | Close the chat window |
 | `LeadChat.setMode(mode)` | Set window mode: `"window"` or `"fullscreen"` |
 | `LeadChat.toggleFullscreen()` | Toggle between windowed and fullscreen |
+| `LeadChat.on(event, cb)` / `LeadChat.off(event, cb)` | Subscribe / unsubscribe to client-side events (v0.6.4; pre-load queue `["on", event, cb]` supported; `"*"` listens to all) |
 
 `init` options: `assistant` (ID string or `{ id }`), `context`, `api`, `theme`, `position`, `title`, `welcome`, `icon`, `questions` (array of suggested-question strings, overriding the admin settings), `mode` (`"window"` / `"fullscreen"`; `fullscreen: true` also accepted).
+
+Client-side events (v0.6.4): `conversation.created` (first conversation ID received), `message.sent` (visitor message sent), `reply.received` (a reply finished; callback gets the full response payload), `data.collected` (structured data captured), `window.open` / `window.close`. For business-system integration — especially server-only events like conversation close — configure the per-assistant **Webhook** in the admin panel; see [docs/API.md](docs/API.md).
 
 **Window modes and dragging (v0.6.2)**
 
@@ -413,24 +417,25 @@ LeadChat focuses on the Web AI Interaction Layer. It is not meant to become an A
 - [x] v0.6.0 Multi-model switching, provider-based model management, built-in local embeddings
 - [x] v0.6.1 Improving LeadChat usability: zero-config startup, public/private provider grouping with real brand icons, simpler admin configuration
 - [x] v0.6.2 Widget interaction: windowed/fullscreen modes, draggable button and panel header (remembered position, viewport clamping), Esc to close, Embed API mode control
-- [x] v0.6.3 Suggested questions: per-assistant common questions, one click to ask
+- [x] v0.6.3 Suggested questions: per-assistant common questions, one click to ask; widget mobile adaptation (vw/vh, safe areas, soft keyboard)
+- [x] v0.6.4 Conversation events & Webhooks: per-assistant lifecycle event delivery with retries and delivery records; Embed API client-side event subscription; per-assistant model and knowledge-scope configuration
 
 ### v0.6 — Interaction Experience
 
 - [x] In-dashboard multi-model switching
 - [x] Suggested Questions (v0.6.3)
-- [ ] Webhook / Event Webhook
-- [ ] Per-assistant model and knowledge-base configuration
-- [ ] Embed API enhancements
+- [x] Widget mobile adaptation (v0.6.3)
+- [x] Conversation events + Webhook (v0.6.4: created / first message / data captured / closed; per-assistant config, retries, delivery records)
+- [x] Embed API enhancements (v0.6.4: client-side events on/off)
+- [x] Per-assistant model and knowledge-base configuration (v0.6.4: assistants can pin a chat model; documents are assigned to assistants and retrieval is filtered by scope)
 - [x] Widget interaction improvements (v0.6.2: windowed/fullscreen modes, draggable)
-- [ ] Conversation events
 
 ### v0.7 — Retrieval & Context
 
 - [ ] BM25 + vector hybrid search
 - [ ] Reranking
 - [ ] Metadata-filtered retrieval
-- [ ] Per-assistant knowledge bases
+- [x] Per-assistant knowledge bases (v0.6.4: single collection + metadata filtering, "shared + own" / "own only")
 - [ ] Web Context enhancements
 - [ ] Context lifecycle and security policies
 - [ ] Retrieval trace and citation improvements

@@ -32,17 +32,37 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
 async def _auto_close_stale(db: AsyncSession) -> None:
-    """闲置超时的对话自动置为「已结束」（管理端查询前惰性执行）"""
+    """闲置超时的对话自动置为「已结束」（管理端查询前惰性执行），并逐个发关闭事件"""
+    from app.services import assistant_store, webhook
+
     minutes = settings.conversation_timeout_minutes
     if minutes <= 0:
         return
     deadline = datetime.now() - timedelta(minutes=minutes)
+    stale_rows = list(
+        (
+            await db.execute(
+                select(Conversation).where(
+                    Conversation.status == "active", Conversation.updated_at < deadline
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not stale_rows:
+        return
     await db.execute(
         update(Conversation)
         .where(Conversation.status == "active", Conversation.updated_at < deadline)
         .values(status="closed")
     )
     await db.commit()
+    for conv in stale_rows:
+        assistant = await assistant_store.resolve_assistant(db, conv.assistant_id)
+        await webhook.emit_event(
+            assistant, "conversation.closed", conv.id, {"reason": "idle"}
+        )
 
 
 @router.post("/message", response_model=ChatMessageResponse)
@@ -113,6 +133,13 @@ async def create_conversation(body: CreateConversationRequest, db: AsyncSession 
     )
     db.add(conv)
     await db.commit()
+
+    # 显式创建对话事件（隐式创建——直接发消息——在 chat_engine 补发）
+    from app.services import webhook
+    await webhook.emit_event(
+        assistant, "conversation.created", conv.id,
+        {"visitor_id": conv.visitor_id, "context": safe_context or None},
+    )
     return {"conversation_id": conv.id, "assistant_id": assistant.id}
 
 
@@ -185,8 +212,15 @@ async def close_conversation(
     conv = await db.get(Conversation, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="对话不存在")
+    already_closed = conv.status == "closed"
     conv.status = "closed"
     await db.commit()
+    if not already_closed:
+        from app.services import assistant_store, webhook
+        assistant = await assistant_store.resolve_assistant(db, conv.assistant_id)
+        await webhook.emit_event(
+            assistant, "conversation.closed", conv.id, {"reason": "manual"}
+        )
     return {"success": True}
 
 

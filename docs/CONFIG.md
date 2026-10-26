@@ -79,7 +79,7 @@
     context: { page: location.pathname, order_id: "O-009" }
   }]);
 </script>
-<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.3"></script>
+<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4"></script>
 ```
 
 运行期可随时调用 `LeadChat.setContext({...})` 更新（如 SPA 路由切换），详见 README「嵌入任意 Web 系统」。
@@ -102,6 +102,12 @@
 - 适配刘海屏 / Home 指示条安全区（`env(safe-area-inset-*)`，宿主页面需带 `viewport-fit=cover` 才在全屏 WebView 中生效）；
 - 输入框字号在窄屏下不低于 16px 等效，避免 iOS Safari 聚焦自动放大；窗口高度使用 `100dvh`，软键盘弹起时跟随可视高度；
 - 窄屏下隐藏全屏切换按钮（窗口本就铺满）、开窗时隐藏浮动按钮；触屏端打开窗口不自动聚焦输入框（不强制弹键盘）；消息区滚动不带动宿主页面。
+
+客户端事件（v0.6.4）：
+
+- `LeadChat.on(event, cb)` 订阅、`LeadChat.off(event, cb)` 取消；脚本加载前可用队列 `LeadChat.push(["on", "event", cb])`；事件名 `"*"` 表示订阅全部（回调第二参数为事件名）。
+- 事件：`conversation.created`（首次拿到对话 ID，回调 `{conversationId, assistantId}`）、`message.sent`（`{message}`）、`reply.received`（回调参数即完整响应：`reply`/`sources`/`data_captured`/`data_type` 等）、`data.collected`（`{dataType, conversationId}`）、`window.open`、`window.close`。
+- 访客端感知不到服务端事件（如闲置超时关闭、其他端操作）；服务端到业务系统的集成请用下节的 Webhook。
 
 挂件其他行为：
 
@@ -200,6 +206,8 @@
 | 接待设置 | 自动弹出延迟（秒） | **不自动弹出**；填大于 0 的秒数才弹 |
 | 接待设置 | 弹出气泡文案 | 与欢迎语一致 |
 | 接待设置 | 快捷问题（一行一个，最多 6 条） | **不显示** |
+| 事件推送 | Webhook 开关 + 接收地址（仅 http/https） | **关闭** |
+| 事件推送 | 订阅事件勾选（一个不勾＝全部） | 全部 4 类事件 |
 | 采集 | 引导话术（collect 模式追问语气） | 使用内置默认引导话术 |
 | 挂件外观 | 窗口标题 | 公司名称 |
 | 挂件外观 | 主题色 / 按钮图标（预设或上传）/ 右下角·左下角 | 继承「系统设置」默认皮肤 |
@@ -207,16 +215,28 @@
 - 默认助手（`default`）同样在「多助手」中编辑；它即嵌入代码不带助手标识时访客看到的全局默认；
 - 停用的助手不会服务请求，挂件与消息接口会自动回退到当前默认助手。
 
+事件推送 Webhook（v0.6.4）：
+
+- 按助手在「事件推送 Webhook」区开启：新对话创建、首条访客消息、结构化数据收齐落库、对话结束（手动/闲置超时）四类事件，以 JSON POST 到填写的地址；
+- 每个事件信封带 `evt_` 前缀的唯一 ID，接入方应做幂等去重；接收端返回非 2xx 或网络超时会按 1s / 4s / 10s 退避自动重试（最多 4 次尝试），投递状态全程留痕（管理端查询接口见 [API.md](API.md)，界面化追踪页在后续版本提供）；
+- 进程重启后未完成的投递会自动恢复；当前版本暂无签名，建议在 URL 中携带不可猜测的 token 或走内网链路校验来源，HMAC 签名在 v0.9 提供。
+
+#### 模型与知识库范围（v0.6.4）
+
+- **对话模型**：助手编辑抽屉的「对话模型」可选择「继承全局（当前激活模型）」或固定某个已配置模型；指定模型被删除/不存在时，运行时自动回退全局激活模型。
+- **知识库范围**：`inherit`（默认）检索「全局共享文档 + 本助手专属文档」；`only` 仅检索本助手专属文档（适合内部 Copilot 等需要隔离的场景）。
+- **文档归属**：在「知识库」页上传时选择「文档归属」，留空即全局共享；历史文档升级后全部视为全局共享。检索在单集合内按文档元数据过滤，无需为每个助手单独建索引。
+
 ### 6. 一套 LeadChat 服务多个网站 / 系统
 
 每个助手都有独立嵌入代码，后台「多助手」列表点「嵌入代码」即可复制：
 
 ```html
 <!-- 默认助手（不带标识） -->
-<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.3"></script>
+<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4"></script>
 
 <!-- 售后助手（带 data-assistant 标识，任意网站嵌入都使用该助手及其专属外观/接待） -->
-<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.3" data-assistant="support"></script>
+<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4" data-assistant="support"></script>
 ```
 
 因此：不同网站可以嵌不同助手（官网用销售助手、售后系统用客服助手、内网用内部 Copilot），也可以多个网站共用同一个助手；标识无效或助手已停用时自动回退默认助手。

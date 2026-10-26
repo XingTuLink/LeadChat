@@ -32,16 +32,21 @@ def _get_collection():
     return _collection
 
 
-async def add_documents(doc_id: str, chunks: list[str], filename: str = "") -> None:
+async def add_documents(
+    doc_id: str, chunks: list[str], filename: str = "", assistant_id: str | None = None
+) -> None:
     """将文档切片向量化后写入向量库（幂等 upsert）"""
     if not chunks:
         return
     collection = await asyncio.to_thread(_get_collection)
     ids = [f"{doc_id}:{i}" for i in range(len(chunks))]
-    metadatas = [
-        {"doc_id": doc_id, "chunk_index": i, "filename": filename}
-        for i in range(len(chunks))
-    ]
+    metadatas = []
+    for i in range(len(chunks)):
+        meta = {"doc_id": doc_id, "chunk_index": i, "filename": filename}
+        # Chroma 不接受 None 元数据值，全局共享文档不写该键
+        if assistant_id:
+            meta["assistant_id"] = assistant_id
+        metadatas.append(meta)
 
     def _add():
         batch = 64
@@ -55,15 +60,26 @@ async def add_documents(doc_id: str, chunks: list[str], filename: str = "") -> N
     await asyncio.to_thread(_add)
 
 
-async def search(query: str, top_k: int | None = None) -> list[dict]:
-    """语义检索，返回最相关的片段列表"""
+async def search(
+    query: str, top_k: int | None = None, doc_ids: list[str] | None = None
+) -> list[dict]:
+    """语义检索，返回最相关的片段列表。
+
+    doc_ids 为 None 时检索全部文档；传入列表时只检索这些文档（助手级知识库范围）。
+    空列表表示该助手没有任何可用文档，直接返回空结果。
+    """
+    if doc_ids is not None and not doc_ids:
+        return []
     collection = await asyncio.to_thread(_get_collection)
     total = collection.count()
     if total == 0:
         return []
     n = min(top_k or settings.rag_top_k, total)
+    kwargs: dict = {}
+    if doc_ids is not None:
+        kwargs["where"] = {"doc_id": {"$in": list(doc_ids)}}
     result = await asyncio.to_thread(
-        collection.query, query_texts=[query], n_results=n
+        collection.query, query_texts=[query], n_results=n, **kwargs
     )
     out: list[dict] = []
     docs = result.get("documents", [[]])[0]

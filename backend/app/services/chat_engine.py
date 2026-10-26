@@ -4,11 +4,12 @@ import logging
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.conversation import Conversation
+from app.models.knowledge import KnowledgeDocument
 from app.models.message import Message
 from app.services import (
     assistant_store,
@@ -25,11 +26,12 @@ logger = logging.getLogger("leadchat.chat_engine")
 
 async def get_or_create_conversation(
     session, conversation_id: str | None, website_id: str | None, visitor_id: str | None
-) -> Conversation:
+) -> tuple[Conversation, bool]:
+    """返回 (对话, 是否为本轮新建)。显式 /conversation 接口之外直接发消息也会隐式建对话。"""
     if conversation_id:
         conv = await session.get(Conversation, conversation_id)
         if conv:
-            return conv
+            return conv, False
     conv = Conversation(
         id=uuid.uuid4().hex,
         website_id=website_id,
@@ -38,7 +40,7 @@ async def get_or_create_conversation(
     )
     session.add(conv)
     await session.flush()
-    return conv
+    return conv, True
 
 
 def build_system_prompt(cfg: dict, sources: list[dict]) -> str:
@@ -66,6 +68,39 @@ def build_system_prompt(cfg: dict, sources: list[dict]) -> str:
     return prompt
 
 
+async def _resolve_model_cfg(session, assistant) -> dict:
+    """解析本轮对话模型：助手指定了模型且存在则用助手的，否则回退全局激活模型。"""
+    model_id = assistant_store.get_model_id(assistant)
+    if model_id:
+        row = await model_store.get_by_id(session, model_id)
+        if row is not None:
+            return model_store.to_dict(row, masked=False)
+        logger.warning(
+            "助手 %s 指定的模型 %s 不存在，回退全局激活模型", assistant.id, model_id
+        )
+    active_model = await model_store.get_active(session)
+    if active_model is None:
+        raise llm.ModelNotConfiguredError("后台未配置激活的对话模型")
+    return model_store.to_dict(active_model, masked=False)
+
+
+async def _allowed_doc_ids(session, assistant) -> list[str]:
+    """助手可检索的文档 ID：inherit=全局共享+本助手文档，only=仅本助手文档。"""
+    scope = assistant_store.get_knowledge_scope(assistant)
+    stmt = select(KnowledgeDocument.id)
+    if scope == "only":
+        stmt = stmt.where(KnowledgeDocument.assistant_id == assistant.id)
+    else:
+        stmt = stmt.where(
+            or_(
+                KnowledgeDocument.assistant_id.is_(None),
+                KnowledgeDocument.assistant_id == assistant.id,
+            )
+        )
+    rows = (await session.execute(stmt)).scalars().all()
+    return [str(i) for i in rows]
+
+
 async def _prepare_turn(
     session,
     conversation_id: str | None,
@@ -79,7 +114,9 @@ async def _prepare_turn(
 
     用户消息在此阶段已落库（flush），但事务由调用方负责提交。
     """
-    conv = await get_or_create_conversation(session, conversation_id, website_id, visitor_id)
+    conv, conv_created = await get_or_create_conversation(
+        session, conversation_id, website_id, visitor_id
+    )
 
     # 0. 解析助手（缺省/停用/不存在 → 默认助手），叠加运行时配置
     assistant = await assistant_store.resolve_assistant(
@@ -89,11 +126,8 @@ async def _prepare_turn(
     global_cfg = await config_store.get_all_config(session)
     cfg = await assistant_store.runtime_config(session, assistant, global_cfg)
 
-    # 0.05 当前激活的全局对话模型（未配置时对话无法进行）
-    active_model = await model_store.get_active(session)
-    if active_model is None:
-        raise llm.ModelNotConfiguredError("后台未配置激活的对话模型")
-    model_cfg = model_store.to_dict(active_model, masked=False)
+    # 0.05 对话模型：助手独立模型优先，未配置时继承全局激活模型
+    model_cfg = await _resolve_model_cfg(session, assistant)
 
     # 0.1 业务上下文：白名单清洗后随对话持久化并注入 Prompt
     safe_context = context_service.sanitize_context(
@@ -123,9 +157,10 @@ async def _prepare_turn(
     # 2. 保存用户消息
     session.add(Message(conversation_id=conv.id, role="user", content=message))
 
-    # 3. RAG 检索（本期知识库为全局共享，知识源范围在模型中已预留）
+    # 3. RAG 检索：按助手知识库范围过滤（全局共享 + 本助手专属 / 仅本助手专属）
     try:
-        sources = await rag.search(message)
+        doc_ids = await _allowed_doc_ids(session, assistant)
+        sources = await rag.search(message, doc_ids=doc_ids)
     except Exception as e:
         logger.warning("RAG 检索失败: %s", e)
         sources = []
@@ -151,7 +186,52 @@ async def _prepare_turn(
         "collection": collection,
         "llm_messages": llm_messages,
         "model_cfg": model_cfg,
+        # Webhook 事件标志：本轮是否新建对话、是否为该对话首条访客消息
+        "conv_created": conv_created,
+        "first_message": len(history) == 0,
+        "visitor_id": visitor_id,
+        "user_message": message,
     }
+
+
+async def emit_turn_events(prepared: dict) -> None:
+    """一轮对话落库提交后触发 Webhook 事件（新建/首条消息/数据收齐）。
+
+    每个对话生命周期事件至多一次：first_message 依据「本轮之前无历史」判定；
+    隐式新建对话（访客未调 /conversation 直接发消息）补发 created。
+    """
+    from app.services import webhook
+
+    conv = prepared["conv"]
+    assistant = prepared["assistant"]
+    try:
+        if prepared.get("conv_created"):
+            context_data = None
+            if conv.context_json:
+                try:
+                    context_data = json.loads(conv.context_json)
+                except (json.JSONDecodeError, TypeError):
+                    context_data = None
+            await webhook.emit_event(
+                assistant, "conversation.created", conv.id,
+                {"visitor_id": prepared.get("visitor_id"), "context": context_data},
+            )
+        if prepared.get("first_message"):
+            await webhook.emit_event(
+                assistant, "conversation.first_message", conv.id,
+                {"visitor_id": prepared.get("visitor_id"),
+                 "message": prepared.get("user_message")},
+            )
+        collection = prepared.get("collection") or {}
+        if collection.get("stage") == "captured":
+            await webhook.emit_event(
+                assistant, "data.collected", conv.id,
+                {"data_type": collection.get("data_type"),
+                 "collected_data_id": collection.get("collected_data_id"),
+                 "payload": collection.get("draft") or {}},
+            )
+    except Exception as e:  # noqa: BLE001  事件推送失败不得影响对话主链路
+        logger.warning("Webhook 事件触发失败: %s", e)
 
 
 def _result_payload(prepared: dict, reply: str) -> dict:
@@ -218,6 +298,8 @@ async def process_message(
         conv.updated_at = datetime.now()
         await session.commit()
 
+        # 业务事务提交后再触发事件，确保接入方回查时数据已落库
+        await emit_turn_events(prepared)
         return _result_payload(prepared, reply)
 
 
@@ -254,7 +336,10 @@ async def process_message_stream(
         parts: list[str] = []
         committed = False
 
+        events_emitted = False
+
         async def _persist(text: str) -> None:
+            nonlocal events_emitted
             session.add(
                 Message(
                     conversation_id=conv.id,
@@ -265,6 +350,10 @@ async def process_message_stream(
             )
             conv.updated_at = datetime.now()
             await session.commit()
+            # 正常完成与断连兜底都经过 _persist，用标志保证事件只触发一次
+            if not events_emitted:
+                events_emitted = True
+                await emit_turn_events(prepared)
 
         try:
             stream_failed = False

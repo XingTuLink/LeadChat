@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8"/>
@@ -352,7 +352,7 @@ html, body { margin: 0; padding: 0; }
       <header class="main-header">
         <span class="crumb">{{ pageTitle }}</span>
         <div class="header-right">
-          <span class="ver-tag">v0.6.3</span>
+          <span class="ver-tag">v0.6.4</span>
           <a-button type="link" size="small" @click="logout">退出登录</a-button>
         </div>
       </header>
@@ -577,7 +577,14 @@ html, body { margin: 0; padding: 0; }
         <!-- 知识库 -->
         <a-card v-if="page==='knowledge'">
           <div class="toolbar" style="display:block">
+            <div class="color-row" style="margin-bottom:10px">
+              <span class="muted" style="width:64px">文档归属</span>
+              <a-select v-model:value="uploadAssistantId" :options="uploadAssistantOptions"
+                        style="width:300px"></a-select>
+              <span class="muted">留空 = 全局共享，所有助手都能检索；指定助手 = 归该助手专属使用</span>
+            </div>
             <a-upload-dragger :action="LC_BASE + '/api/knowledge/upload'" name="file" :headers="uploadHeaders"
+                              :data="uploadData"
                               :show-upload-list="false" accept=".pdf,.docx,.txt,.md"
                               :disabled="uploadBusy"
                               :before-upload="beforeUpload" @change="onUploadChange" style="width:100%">
@@ -598,7 +605,11 @@ html, body { margin: 0; padding: 0; }
           <a-table :columns="docColumns" :data-source="documents" row-key="id" size="middle"
                    :pagination="false">
             <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'file_type'">
+              <template v-if="column.key === 'assistant'">
+                <a-tag v-if="record.assistant_id" color="purple">{{ assistantName(record.assistant_id) }}</a-tag>
+                <span v-else class="muted">全局共享</span>
+              </template>
+              <template v-else-if="column.key === 'file_type'">
                 <a-tag size="small">{{ record.file_type }}</a-tag>
               </template>
               <template v-else-if="column.key === 'created_at'">{{ fmtTime(record.created_at) }}</template>
@@ -633,6 +644,10 @@ html, body { margin: 0; padding: 0; }
               </template>
               <template v-else-if="column.key === 'scenario'">
                 <a-tag>{{ scenarioLabel(record.scenario) }}</a-tag>
+              </template>
+              <template v-else-if="column.key === 'model'">{{ modelLabel(record.model_config) }}</template>
+              <template v-else-if="column.key === 'knowledge'">
+                {{ (record.knowledge_config && record.knowledge_config.scope === 'only') ? '仅专属' : '全局+专属' }}
               </template>
               <template v-else-if="column.key === 'collect'">{{ collectText(record) }}</template>
               <template v-else-if="column.key === 'status'">
@@ -840,6 +855,18 @@ html, body { margin: 0; padding: 0; }
           建议先到「系统设置 → AI 话术」填写公司名称与业务描述，生成的话术会更贴合你的业务
         </div>
       </a-form-item>
+      <a-form-item label="对话模型">
+        <a-select v-model:value="assistantForm.modelId" :options="assistantModelOptions"
+                  style="max-width:420px"></a-select>
+        <div class="muted">默认使用「模型管理」中当前激活的模型；也可为该助手固定一个模型</div>
+      </a-form-item>
+      <a-form-item label="知识库范围">
+        <a-radio-group v-model:value="assistantForm.knowledgeScope">
+          <a-radio value="inherit">全局共享文档 + 本助手专属文档</a-radio>
+          <a-radio value="only">仅本助手专属文档</a-radio>
+        </a-radio-group>
+        <div class="muted">在「知识库」上传文档时可指定归属助手；未指定即为全局共享</div>
+      </a-form-item>
       <a-form-item label="是否收集客户信息">
         <a-radio-group v-model:value="assistantForm.collect_mode">
           <a-radio value="ask">不收集，只回答</a-radio>
@@ -895,6 +922,23 @@ html, body { margin: 0; padding: 0; }
           </div>
           <a-input v-model:value="assistantForm.ui.popup_message" style="max-width:520px"
                    placeholder="自动弹出气泡上的文案（留空则使用欢迎语）"></a-input>
+        </div>
+      </a-form-item>
+      <a-form-item label="事件推送 Webhook">
+        <div style="width:100%;display:flex;flex-direction:column;gap:10px">
+          <div class="color-row">
+            <a-switch v-model:checked="assistantForm.webhook.enabled"/>
+            <span class="muted">开启后，该助手的对话事件以 JSON POST 到下方地址（仅 http/https）</span>
+          </div>
+          <a-input v-model:value="assistantForm.webhook.url" style="max-width:520px"
+                   placeholder="https://your-server.com/webhook/leadchat"></a-input>
+          <div v-if="assistantForm.webhook.enabled">
+            <a-checkbox-group v-model:value="assistantForm.webhook.events"
+                              :options="webhookEventOptions"/>
+            <div class="muted" style="margin-top:4px">
+              一个都不勾 = 订阅全部事件；投递失败自动重试 3 次（指数退避），事件信封带 evt_ 前缀的唯一 ID 供幂等去重；签名校验在后续版本提供
+            </div>
+          </div>
         </div>
       </a-form-item>
       <a-form-item label="挂件外观（留空继承系统设置）">
@@ -1190,6 +1234,7 @@ const app = Vue.createApp({
       docColumns: [
         { title: "ID", dataIndex: "id", key: "id", width: 70 },
         { title: "文件名", dataIndex: "filename", key: "filename" },
+        { title: "归属", key: "assistant", width: 140 },
         { title: "类型", key: "file_type", width: 90 },
         { title: "切片数", dataIndex: "chunk_count", key: "chunk_count", width: 90 },
         { title: "上传时间", key: "created_at", width: 170 },
@@ -1202,24 +1247,34 @@ const app = Vue.createApp({
       convLoading: false,
       convDrawer: false, convMessages: [],
       // 知识库
-      documents: [], docLoading: false,
+      documents: [], docLoading: false, uploadAssistantId: "",
       // 多助手
       scenarios: [],
       assistants: [], assistantLoading: false,
       assistantColumns: [
         { title: "助手", key: "name" },
         { title: "场景", key: "scenario", width: 120 },
-        { title: "采集", key: "collect", width: 190 },
+        { title: "模型", key: "model", width: 150 },
+        { title: "知识库", key: "knowledge", width: 120 },
+        { title: "采集", key: "collect", width: 180 },
         { title: "启用", key: "status", width: 80 },
         { title: "操作", key: "action", width: 300 }
       ],
       assistantDrawer: false, assistantEditing: "", assistantSaving: false,
       assistantForm: {
         id: "", name: "", description: "", scenario: "general",
-        system_prompt: "", collect_mode: "ask", collect_data_type: "custom",
+        system_prompt: "", modelId: "", knowledgeScope: "inherit",
+        collect_mode: "ask", collect_data_type: "custom",
         fields: [], contextKeys: "",
-        ui: { title: "", welcome_message: "", suggested_questions_text: "", theme: "", position: "", icon: "" }
+        ui: { title: "", welcome_message: "", suggested_questions_text: "", theme: "", position: "", icon: "" },
+        webhook: { enabled: false, url: "", events: [] }
       },
+      webhookEventOptions: [
+        { label: "新对话创建", value: "conversation.created" },
+        { label: "首条访客消息", value: "conversation.first_message" },
+        { label: "数据收齐落库", value: "data.collected" },
+        { label: "对话结束", value: "conversation.closed" }
+      ],
       fieldTypeOptions: [
         { label: "单行文本", value: "string" },
         { label: "多行文本", value: "text" },
@@ -1369,11 +1424,31 @@ const app = Vue.createApp({
     assistantFilterOptions() {
       return this.assistants.map(a => ({ label: a.name + "（" + a.id + "）", value: a.id }));
     },
+    assistantModelOptions() {
+      const active = this.models.find(m => m.is_active);
+      const inheritLabel = active
+        ? "继承全局（当前激活：" + active.name + "）"
+        : "继承全局（尚未配置激活模型）";
+      return [{ label: inheritLabel, value: "" }].concat(
+        this.models.map(m => ({
+          label: m.name + "（" + m.model_name + "）" + (m.is_active ? " · 全局激活" : ""),
+          value: m.id
+        }))
+      );
+    },
+    uploadAssistantOptions() {
+      return [{ label: "全局共享（所有助手）", value: "" }].concat(
+        this.assistants.map(a => ({ label: a.name + "（" + a.id + "）", value: a.id }))
+      );
+    },
+    uploadData() {
+      return this.uploadAssistantId ? { assistant_id: this.uploadAssistantId } : {};
+    },
     scriptEmbed() {
       if (!this.embedRecord) return "";
       const base = location.origin + LC_BASE;
       const da = this.embedRecord.id === "default" ? "" : ' data-assistant="' + this.embedRecord.id + '"';
-      return '<script src="' + base + '/widget/leadchat.min.js?v=0.6.3"' + da + '><\/script>';
+      return '<script src="' + base + '/widget/leadchat.min.js?v=0.6.4"' + da + '><\/script>';
     },
     initEmbed() {
       if (!this.embedRecord) return "";
@@ -1387,7 +1462,7 @@ const app = Vue.createApp({
       lines.push("    context: { page: location.pathname, record_id: \"123\" } // 宿主业务上下文，可省略");
       lines.push("  }]);");
       lines.push("<\/script>");
-      lines.push('<script src="' + base + '/widget/leadchat.min.js?v=0.6.3"><\/script>');
+      lines.push('<script src="' + base + '/widget/leadchat.min.js?v=0.6.4"><\/script>');
       return lines.join("\n");
     },
     statCards() {
@@ -1413,7 +1488,7 @@ const app = Vue.createApp({
       return !!v && this.iconPresets.every(p => p.key !== v);
     },
     embedCode() {
-      return '<script src="' + location.origin + LC_BASE + '/widget/leadchat.min.js?v=0.6.3"><\/script>';
+      return '<script src="' + location.origin + LC_BASE + '/widget/leadchat.min.js?v=0.6.4"><\/script>';
     }
   },
   mounted() {
@@ -1454,7 +1529,7 @@ const app = Vue.createApp({
       else if (p === "models") this.openModelsPage();
       else if (p === "assistants") this.loadAssistants();
       else if (p === "conversations") this.loadConversations();
-      else if (p === "knowledge") this.loadDocuments();
+      else if (p === "knowledge") { this.loadDocuments(); this.loadAssistants(); }
       else if (p === "collected") this.loadCollected();
       else if (p === "settings") this.loadSettings();
     },
@@ -1671,9 +1746,16 @@ const app = Vue.createApp({
       this.assistantLoading = true;
       try {
         await this.loadScenarios();
+        if (!this.models.length) await this.loadModels();
         const { data } = await api.get("/api/assistants");
         this.assistants = data.assistants || [];
       } catch (e) { /* 拦截器处理 401 */ } finally { this.assistantLoading = false; }
+    },
+    modelLabel(modelConfig) {
+      const id = (modelConfig && modelConfig.model_id) || "";
+      if (!id) return "继承全局";
+      const m = this.models.find(x => x.id === id);
+      return m ? m.name : id;
     },
     scenarioLabel(key) {
       const t = this.scenarios.find(s => s.key === key);
@@ -1703,14 +1785,16 @@ const app = Vue.createApp({
     blankAssistantForm() {
       return {
         id: "", name: "", description: "", scenario: "general",
-        system_prompt: "", collect_mode: "ask", collect_data_type: "custom",
+        system_prompt: "", modelId: "", knowledgeScope: "inherit",
+        collect_mode: "ask", collect_data_type: "custom",
         collect_guide: "",
         fields: [], contextKeys: "",
         ui: {
           title: "", welcome_message: "", suggested_questions_text: "",
           popup_message: "", auto_popup_delay: null,
           theme: "", position: "", icon: ""
-        }
+        },
+        webhook: { enabled: false, url: "", events: [] }
       };
     },
     fieldRow(f) {
@@ -1747,6 +1831,7 @@ const app = Vue.createApp({
     async openCreateAssistant() {
       await this.loadScenarios();
       if (!this.settingsLoaded) await this.loadSettings();
+      if (!this.models.length) await this.loadModels();
       this.assistantEditing = "";
       this.assistantForm = this.blankAssistantForm();
       this.prefillScenario("general");
@@ -1758,10 +1843,14 @@ const app = Vue.createApp({
     async editAssistant(record) {
       try {
         if (!this.settingsLoaded) await this.loadSettings();
+        if (!this.models.length) await this.loadModels();
         const { data } = await api.get(`/api/assistants/${record.id}`);
         const c = data.collect_config || {};
         const x = data.context_config || {};
         const u = data.ui_config || {};
+        const w = data.webhook_config || {};
+        const m = data.model_config || {};
+        const k = data.knowledge_config || {};
         this.assistantEditing = data.id;
         this.assistantForm = {
           id: data.id,
@@ -1769,6 +1858,8 @@ const app = Vue.createApp({
           description: data.description || "",
           scenario: data.scenario,
           system_prompt: this.renderPromptVars(data.system_prompt || ""),
+          modelId: m.model_id || "",
+          knowledgeScope: k.scope === "only" ? "only" : "inherit",
           collect_mode: c.mode || "ask",
           collect_data_type: c.data_type || "custom",
           collect_guide: c.guide_message || "",
@@ -1782,6 +1873,11 @@ const app = Vue.createApp({
             auto_popup_delay: (u.auto_popup_delay === undefined || u.auto_popup_delay === null || u.auto_popup_delay === "")
                                ? null : Number(u.auto_popup_delay),
             theme: u.theme || "", position: u.position || "", icon: u.icon || ""
+          },
+          webhook: {
+            enabled: !!w.enabled,
+            url: w.url || "",
+            events: Array.isArray(w.events) ? w.events : []
           }
         };
         this.assistantDrawer = true;
@@ -1831,14 +1927,28 @@ const app = Vue.createApp({
       const collectConfig = { mode: f.collect_mode, data_type: f.collect_data_type };
       const guide = (f.collect_guide || "").trim();
       if (guide) collectConfig.guide_message = guide;
+      // Webhook：开启时校验 URL；事件白名单交给后端规范化，空数组＝订阅全部
+      const whUrl = (f.webhook.url || "").trim();
+      if (f.webhook.enabled && !/^https?:\/\/\S+$/.test(whUrl)) {
+        msg().warning("请填写以 http:// 或 https:// 开头的 Webhook 地址，或关闭开关");
+        return;
+      }
+      const webhookConfig = {
+        enabled: !!f.webhook.enabled,
+        url: whUrl,
+        events: (f.webhook.events || []).filter(Boolean)
+      };
       const payload = {
         name: f.name.trim(),
         description: f.description || "",
         scenario: f.scenario,
         system_prompt: f.system_prompt || "",
+        model_config: f.modelId ? { model_id: f.modelId } : {},
+        knowledge_config: { scope: f.knowledgeScope || "inherit" },
         collect_config: collectConfig,
         context_config: { allowed_fields: contextKeys, max_keys: 20 },
         ui_config: ui,
+        webhook_config: webhookConfig,
         business_fields: fields
       };
       this.assistantSaving = true;

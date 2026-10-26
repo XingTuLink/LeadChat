@@ -43,11 +43,15 @@ class AssistantCreate(BaseModel):
     scenario: str = "general"
     system_prompt: str | None = None
     model_settings: dict[str, Any] = Field(
-        default_factory=dict, validation_alias="model_config"
+        default_factory=dict,
+        validation_alias="model_config",
+        serialization_alias="model_config",
     )
+    knowledge_config: dict[str, Any] | None = None
     context_config: dict[str, Any] | None = None
     collect_config: dict[str, Any] | None = None
     ui_config: dict[str, Any] | None = None
+    webhook_config: dict[str, Any] | None = None
     business_fields: list[BusinessFieldIn] | None = None
 
     @field_validator("scenario")
@@ -68,11 +72,15 @@ class AssistantUpdate(BaseModel):
     scenario: str | None = None
     system_prompt: str | None = None
     model_settings: dict[str, Any] | None = Field(
-        default=None, validation_alias="model_config"
+        default=None,
+        validation_alias="model_config",
+        serialization_alias="model_config",
     )
+    knowledge_config: dict[str, Any] | None = None
     context_config: dict[str, Any] | None = None
     collect_config: dict[str, Any] | None = None
     ui_config: dict[str, Any] | None = None
+    webhook_config: dict[str, Any] | None = None
     status: str | None = None
     business_fields: list[BusinessFieldIn] | None = None
 
@@ -94,6 +102,7 @@ class AssistantOut(BaseModel):
     context_config: dict = {}
     collect_config: dict = {}
     ui_config: dict = {}
+    webhook_config: dict = {"enabled": False, "url": "", "events": []}
     business_fields: list[dict] = []
     is_default: bool = False
     status: str = "active"

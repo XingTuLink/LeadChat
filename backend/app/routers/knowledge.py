@@ -2,12 +2,13 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
+from app.models.assistant import Assistant
 from app.models.knowledge import KnowledgeDocument
 from app.routers.auth import verify_admin
 from app.schemas.knowledge import DocumentListResponse, DocumentOut, SearchResponse
@@ -21,8 +22,18 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"], dependencies=[De
 
 
 @router.post("/upload", response_model=DocumentOut)
-async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
-    """上传文档：解析 → 切片 → 向量化入库"""
+async def upload_document(
+    file: UploadFile = File(...),
+    assistant_id: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """上传文档：解析 → 切片 → 向量化入库。
+
+    assistant_id 可选：指定后该文档仅归该助手使用；留空表示全局共享（所有助手可用）。
+    """
+    assistant_id = (assistant_id or "").strip() or None
+    if assistant_id and not await db.get(Assistant, assistant_id):
+        raise HTTPException(status_code=400, detail=f"助手不存在：{assistant_id}")
     filename = file.filename or ""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in SUPPORTED_TYPES:
@@ -52,13 +63,16 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
         raise HTTPException(status_code=400, detail="文档内容为空，无法建立索引")
 
     doc = KnowledgeDocument(
-        filename=filename, content=text, file_path=str(path), file_type=ext, chunk_count=len(chunks)
+        assistant_id=assistant_id,
+        filename=filename, content=text, file_path=str(path), file_type=ext, chunk_count=len(chunks),
     )
     db.add(doc)
     await db.flush()
 
     try:
-        await rag.add_documents(str(doc.id), chunks, filename=filename)
+        await rag.add_documents(
+            str(doc.id), chunks, filename=filename, assistant_id=assistant_id
+        )
     except Exception as e:
         logger.exception("向量索引失败: %s", e)
         await db.rollback()

@@ -19,6 +19,17 @@
  *    });
  *    // 运行时：LeadChat.setContext({...})、LeadChat.open()、LeadChat.close()
  *    // LeadChat.setMode("fullscreen")、LeadChat.toggleFullscreen()
+ *
+ * 3) v0.6.4 客户端事件（脚本加载前同样可排队 ["on", name, cb]）：
+ *    LeadChat.on("conversation.created", function (e) { ... });  // 首次拿到对话 ID
+ *    LeadChat.on("message.sent",        function (e) { ... });  // 访客消息发出，e.message
+ *    LeadChat.on("reply.received",      function (e) { ... });  // 一轮回复完成（完整响应）
+ *    LeadChat.on("data.collected",      function (e) { ... });  // 结构化数据收齐，e.dataType
+ *    LeadChat.on("window.open",  function (e) {});
+ *    LeadChat.on("window.close", function (e) {});
+ *    // "*" 可订阅全部事件（回调第二参数为事件名）；LeadChat.off(name, cb) 取消
+ *    // 注意：服务端 Webhook 事件（含 conversation.closed）比客户端事件更完整，
+ *    //       访客端无法感知超时自动关闭等事件，业务集成请以服务端 Webhook 为准。
  */
 (function boot() {
   var script = document.currentScript;
@@ -71,16 +82,40 @@
   // ---- 收集脚本加载前通过 LeadChat.init(...) 排队的配置 ----
   var prev = window.LeadChat;
   var queued = [];
+  var queuedListeners = [];
   if (Array.isArray(prev)) {
     for (var j = 0; j < prev.length; j++) {
       var item = prev[j];
       if (Array.isArray(item) && item[0] === "init" && item[1]) queued.push(item[1]);
+      // ["on", 事件名, 回调]：脚本加载前排队的事件订阅
+      else if (Array.isArray(item) && item[0] === "on" && typeof item[2] === "function")
+        queuedListeners.push([item[1], item[2]]);
       else if (item && typeof item === "object" && !Array.isArray(item)) queued.push(item);
     }
   } else if (prev && typeof prev === "object" && !prev.__lcReady) {
     // window.LeadChat = { assistant: "x", context: {...} } 形式的预配置
     queued.push(prev);
   }
+
+  // ---- 客户端事件中心（v0.6.4）----
+  var listeners = {};
+  function onEvent(name, cb) {
+    if (!name || typeof cb !== "function") return;
+    (listeners[name] = listeners[name] || []).push(cb);
+  }
+  function offEvent(name, cb) {
+    if (!listeners[name]) return;
+    listeners[name] = listeners[name].filter(function (fn) { return fn !== cb; });
+  }
+  function emitEvent(name, data) {
+    var fire = function (fn) {
+      try { fn(data || {}, name); } catch (e) { /* 接入方回调异常不得影响挂件 */ }
+    };
+    (listeners[name] || []).slice().forEach(fire);
+    (listeners["*"] || []).slice().forEach(fire);
+  }
+  queuedListeners.forEach(function (pair) { onEvent(pair[0], pair[1]); });
+  window.__lc_emit = emitEvent;
 
   function pickAssistant(v) {
     if (!v) return "";
@@ -119,7 +154,7 @@
   // ---- 对外 Embed API ----
   window.LeadChat = {
     __lcReady: true,
-    version: "0.6.3",
+    version: "0.6.4",
     init: function (o) { applyInit(o, true); },
     setContext: function (ctx) {
       opts.context = ctx && typeof ctx === "object" ? ctx : null;
@@ -137,7 +172,10 @@
     },
     close: function () { if (window.__lc_ui) __lc_ui.closeWindow(); },
     setMode: function (mode) { if (window.__lc_ui) __lc_ui.setMode(mode); },
-    toggleFullscreen: function () { if (window.__lc_ui) __lc_ui.toggleFullscreen(); }
+    toggleFullscreen: function () { if (window.__lc_ui) __lc_ui.toggleFullscreen(); },
+    // 客户端事件订阅：见文件头部事件清单；"*" 订阅全部
+    on: onEvent,
+    off: offEvent
   };
 
   function start() {

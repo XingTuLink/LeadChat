@@ -100,6 +100,11 @@ async def list_models(session: AsyncSession) -> list[LLMModel]:
     )
 
 
+async def get_by_id(session: AsyncSession, model_id: str) -> LLMModel | None:
+    """按 ID 取模型（助手独立模型用；不存在返回 None）"""
+    return await session.get(LLMModel, model_id)
+
+
 async def get_active(session: AsyncSession) -> LLMModel | None:
     """返回当前激活模型；未激活任何模型时返回 None"""
     return (

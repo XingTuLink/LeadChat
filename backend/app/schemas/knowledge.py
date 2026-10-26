@@ -8,6 +8,7 @@ class DocumentOut(BaseModel):
     model_config = {"from_attributes": True}
 
     id: int
+    assistant_id: str | None = None
     filename: str
     file_type: str
     chunk_count: int

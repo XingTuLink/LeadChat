@@ -33,6 +33,25 @@ SUGGESTED_QUESTIONS_KEY = "suggested_questions"
 SUGGESTED_QUESTIONS_MAX = 6
 SUGGESTED_QUESTION_MAX_LEN = 60
 
+# Webhook 事件推送（v0.6.4）：按助手配置，events 为空数组表示订阅全部事件
+WEBHOOK_EVENTS = (
+    "conversation.created",        # 新对话创建（显式创建或首条消息隐式创建）
+    "conversation.first_message",  # 访客在本对话发出第一条消息
+    "data.collected",              # 结构化业务数据收齐落库
+    "conversation.closed",         # 对话结束（手动或闲置超时）
+)
+WEBHOOK_URL_MAX_LEN = 500
+DEFAULT_WEBHOOK_CONFIG: dict[str, Any] = {"enabled": False, "url": "", "events": []}
+
+# 助手独立模型（v0.6.4）：{"model_id": "..."}，留空继承全局激活模型
+DEFAULT_MODEL_CONFIG: dict[str, Any] = {}
+
+# 助手知识库范围（v0.6.4）：
+#   inherit（默认）= 全局共享文档 + 分配给本助手的文档
+#   only           = 仅使用分配给本助手的文档
+KNOWLEDGE_SCOPES = ("inherit", "only")
+DEFAULT_KNOWLEDGE_CONFIG: dict[str, Any] = {"scope": "inherit"}
+
 
 # ---------------------------------------------------------------- 场景模板
 # 顺序即后台展示顺序：通用 → 客服 → 内部 → 需求 → 销售线索（Lead Generation 置末）
@@ -205,6 +224,64 @@ def sanitize_ui_config(config: dict | None) -> dict:
     return data
 
 
+def normalize_webhook_config(config: Any) -> dict:
+    """清洗助手 webhook_config：URL 校验 http(s)、事件白名单过滤、去重；
+    关闭或 URL 无效时返回 {"enabled": False}（不落库，保持继承/读取干净）。"""
+    data = config if isinstance(config, dict) else {}
+    enabled = bool(data.get("enabled"))
+    raw_url = str(data.get("url") or "").strip()[:WEBHOOK_URL_MAX_LEN]
+    url_ok = re.match(r"^https?://[^\s]+$", raw_url) is not None
+
+    raw_events = data.get("events")
+    events: list[str] = []
+    if isinstance(raw_events, (list, tuple)):
+        for ev in raw_events:
+            name = str(ev or "").strip()
+            if name in WEBHOOK_EVENTS and name not in events:
+                events.append(name)
+
+    if not enabled or not url_ok:
+        return {"enabled": False, "url": "", "events": []}
+    return {"enabled": True, "url": raw_url, "events": events}
+
+
+def get_webhook_config(assistant: Assistant | None) -> dict:
+    """读取助手 webhook 配置（缺省为关闭）"""
+    return _loads(assistant.webhook_config if assistant else None, DEFAULT_WEBHOOK_CONFIG)
+
+
+def normalize_model_config(config: Any) -> dict:
+    """清洗助手模型配置：只保留合法 model_id，空/非法一律回退继承全局。"""
+    data = config if isinstance(config, dict) else {}
+    model_id = str(data.get("model_id") or "").strip().lower()
+    if not model_id or not ID_PATTERN.match(model_id):
+        return dict(DEFAULT_MODEL_CONFIG)
+    return {"model_id": model_id}
+
+
+def normalize_knowledge_config(config: Any) -> dict:
+    """清洗助手知识库范围；历史值 {"scope": "global"} 归一为 inherit。"""
+    data = config if isinstance(config, dict) else {}
+    scope = str(data.get("scope") or "").strip().lower()
+    if scope not in KNOWLEDGE_SCOPES:
+        scope = DEFAULT_KNOWLEDGE_CONFIG["scope"]
+    return {"scope": scope}
+
+
+def get_model_id(assistant: Assistant | None) -> str | None:
+    """助手指定模型 ID；未配置返回 None（继承全局激活模型）"""
+    return normalize_model_config(
+        _loads(assistant.model_config if assistant else None, DEFAULT_MODEL_CONFIG)
+    ).get("model_id")
+
+
+def get_knowledge_scope(assistant: Assistant | None) -> str:
+    """助手知识库范围：inherit / only"""
+    return normalize_knowledge_config(
+        _loads(assistant.knowledge_config if assistant else None, DEFAULT_KNOWLEDGE_CONFIG)
+    )["scope"]
+
+
 def template_meta() -> list[dict]:
     """模板列表（供后台选择与新建表单预填，仅管理端可见，含完整默认配置）"""
     return [
@@ -237,7 +314,7 @@ async def ensure_default_assistant(session: AsyncSession) -> Assistant:
         scenario="general",
         system_prompt=None,  # 继承全局 system_prompt
         model_config=None,
-        knowledge_config=_dumps({"scope": "global"}),
+        knowledge_config=_dumps(DEFAULT_KNOWLEDGE_CONFIG),
         context_config=_dumps(DEFAULT_CONTEXT_CONFIG),
         collect_config=_dumps(general["collect"]),  # ask / custom：默认不采集
         ui_config=None,  # 继承全局挂件外观
@@ -307,11 +384,16 @@ async def assistant_to_dict(session: AsyncSession, assistant: Assistant) -> dict
         "description": assistant.description or "",
         "scenario": assistant.scenario,
         "system_prompt": assistant.system_prompt or "",
-        "model_config": _loads(assistant.model_config, {}),
-        "knowledge_config": _loads(assistant.knowledge_config, {"scope": "global"}),
+        "model_config": normalize_model_config(
+            _loads(assistant.model_config, DEFAULT_MODEL_CONFIG)
+        ),
+        "knowledge_config": normalize_knowledge_config(
+            _loads(assistant.knowledge_config, DEFAULT_KNOWLEDGE_CONFIG)
+        ),
         "context_config": _loads(assistant.context_config, DEFAULT_CONTEXT_CONFIG),
         "collect_config": _loads(assistant.collect_config, DEFAULT_COLLECT_CONFIG),
         "ui_config": _loads(assistant.ui_config, {}),
+        "webhook_config": _loads(assistant.webhook_config, DEFAULT_WEBHOOK_CONFIG),
         "business_fields": fields,
         "is_default": bool(assistant.is_default),
         "status": assistant.status,
@@ -424,6 +506,7 @@ async def create_assistant(session: AsyncSession, data: dict) -> Assistant:
     collect = data.get("collect_config") or template["collect"]
     context_cfg = data.get("context_config") or template["context"]
     ui_cfg = sanitize_ui_config(data.get("ui_config") or template.get("ui"))
+    webhook_cfg = normalize_webhook_config(data.get("webhook_config"))
     fields = data.get("business_fields")
     if fields is None:
         fields = template["fields"]
@@ -434,11 +517,12 @@ async def create_assistant(session: AsyncSession, data: dict) -> Assistant:
         description=(data.get("description") or template["description"]) or None,
         scenario=scenario,
         system_prompt=system_prompt,
-        model_config=_dumps(data.get("model_config") or {}),
-        knowledge_config=_dumps({"scope": "global"}),
+        model_config=_dumps(normalize_model_config(data.get("model_config"))) or None,
+        knowledge_config=_dumps(normalize_knowledge_config(data.get("knowledge_config"))),
         context_config=_dumps(context_cfg),
         collect_config=_dumps(collect),
         ui_config=_dumps(ui_cfg) if ui_cfg else None,
+        webhook_config=_dumps(webhook_cfg) if webhook_cfg.get("enabled") else None,
         is_default=False,
         status="active",
     )
@@ -463,7 +547,11 @@ async def update_assistant(session: AsyncSession, assistant_id: str, data: dict)
     if "system_prompt" in data:
         assistant.system_prompt = str(data["system_prompt"]).strip() or None
     if "model_config" in data:
-        assistant.model_config = _dumps(data["model_config"] or {})
+        assistant.model_config = _dumps(normalize_model_config(data["model_config"])) or None
+    if "knowledge_config" in data:
+        assistant.knowledge_config = _dumps(
+            normalize_knowledge_config(data["knowledge_config"])
+        )
     if "context_config" in data:
         assistant.context_config = _dumps(data["context_config"] or DEFAULT_CONTEXT_CONFIG)
     if "collect_config" in data:
@@ -471,6 +559,9 @@ async def update_assistant(session: AsyncSession, assistant_id: str, data: dict)
     if "ui_config" in data:
         ui_cfg = sanitize_ui_config(data["ui_config"])
         assistant.ui_config = _dumps(ui_cfg) if ui_cfg else None
+    if "webhook_config" in data:
+        webhook_cfg = normalize_webhook_config(data["webhook_config"])
+        assistant.webhook_config = _dumps(webhook_cfg) if webhook_cfg.get("enabled") else None
     if "status" in data and data["status"] in ("active", "disabled"):
         assistant.status = data["status"]
     if "business_fields" in data:

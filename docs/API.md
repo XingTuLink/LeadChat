@@ -201,7 +201,7 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
     {
       "id": "default", "name": "网站助手", "description": "…", "scenario": "general",
       "system_prompt": "",
-      "model_config": {}, "knowledge_config": { "scope": "global" },
+      "model_config": {}, "knowledge_config": { "scope": "inherit" },
       "context_config": { "allowed_fields": [], "max_keys": 20 },
       "collect_config": { "mode": "ask", "data_type": "custom", "intent_hint": "" },
       "ui_config": {},
@@ -215,6 +215,11 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 ```
 
 `system_prompt` / `ui_config` 留空表示继承「系统设置」全局配置；默认助手 `business_fields` 为空时运行时回退全局 `business_fields`（全局默认同样为空，即纯问答）。
+
+`model_config` 与 `knowledge_config`（v0.6.4）：
+
+- `model_config: { "model_id": "xxx" }`：助手固定使用「模型管理」中的某个模型；`{}` 表示继承全局激活模型。指定的模型不存在或被删除时运行时自动回退全局激活模型。
+- `knowledge_config: { "scope": "inherit" | "only" }`：`inherit`（默认）检索「全局共享文档 + 本助手专属文档」，`only` 仅检索本助手专属文档。文档归属在知识库上传时通过 `assistant_id` 指定，未指定即全局共享。
 
 ### POST /api/assistants
 
@@ -231,6 +236,11 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
   "collect_config": { "mode": "collect", "data_type": "ticket" },
   "context_config": { "allowed_fields": ["page", "order_id"], "max_keys": 20 },
   "ui_config": { "title": "售后小助手", "theme": "#10b981" },
+  "webhook_config": {               // v0.6.4：事件推送，可省略
+    "enabled": true,
+    "url": "https://your-crm.example.com/leadchat/webhook",
+    "events": []                    // 订阅事件白名单；空数组=全部事件
+  },
   "business_fields": [
     { "key": "order_id", "label": "订单号", "type": "string", "required": true },
     { "key": "issue_type", "label": "问题类型", "type": "enum",
@@ -251,6 +261,59 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 ### PUT /api/assistants/{id}/default
 
 将指定助手设为默认（同时自动启用），响应为更新后的助手对象。
+
+---
+
+## Webhook 事件（v0.6.4）
+
+在「多助手 → 编辑助手 → 事件推送 Webhook」中按助手开启：服务端把该助手对话生命周期内的事件以 HTTP `POST`（`Content-Type: application/json`）推送到配置的 URL。仅接受 `http(s)` 地址；`events` 为空数组表示订阅全部事件。
+
+### 事件信封
+
+```json
+{
+  "id": "evt_8f3c2a1b4d5e6f708192a3b4c5d6e7f8",
+  "event": "data.collected",
+  "timestamp": "2026-10-20T15:30:12",
+  "assistant_id": "support",
+  "conversation_id": "a1b2c3…",
+  "data": { "data_type": "ticket", "collected_data_id": 12, "payload": { "…": "…" } }
+}
+```
+
+- 接入方应记录已处理的 `id` 做**幂等去重**（重试会带来重复投递）；
+- 接收方返回 `2xx` 视为成功；其他状态码或网络错误按指数退避重试（最多 4 次尝试：1s / 4s / 10s），仍失败标记 `failed`；
+- 每次投递（含成功/失败/响应码/错误信息）都落库 `webhook_deliveries`；进程重启后中断的 pending 记录会自动恢复重投；
+- HMAC 签名校验将在后续版本（v0.9 生产加固）提供，当前请以网络层隔离（内网/VPN/URL 中带不可猜测 token）校验来源。
+
+### 事件类型与 `data`
+
+| 事件 | 触发时机 | data 字段 |
+|---|---|---|
+| `conversation.created` | 显式创建对话，或访客首条消息隐式建对话（每对话一次） | `visitor_id`、`context` |
+| `conversation.first_message` | 访客在该对话发出第一条消息 | `visitor_id`、`message` |
+| `data.collected` | 必填业务字段收齐并写入 `collected_data` | `data_type`、`collected_data_id`、`payload`（字段键值） |
+| `conversation.closed` | 管理端手动结束，或闲置超时自动结束（重复关闭不重复投递） | `reason`：`manual` / `idle` |
+
+### GET /api/webhooks/deliveries（管理端）
+
+投递记录查询（新→旧）。查询参数：`page`（默认1）、`page_size`（默认20，最大100）、`assistant_id`、`event`、`status`（`pending` / `success` / `failed`，均可选）。
+
+```json
+{
+  "deliveries": [
+    {
+      "id": 7, "event_id": "evt_…", "event": "conversation.closed",
+      "assistant_id": "support", "conversation_id": "a1b2c3…",
+      "target_url": "https://…", "status": "success", "attempts": 1,
+      "http_status": 200, "error": null,
+      "delivered_at": "2026-10-20T15:40:00",
+      "created_at": "2026-10-20T15:40:00", "updated_at": "2026-10-20T15:40:00"
+    }
+  ],
+  "total": 1
+}
+```
 
 ---
 
@@ -294,11 +357,11 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 
 ### POST /api/knowledge/upload
 
-上传文档。`multipart/form-data`，字段名 `file`，支持 PDF / DOCX / TXT / MD，≤20MB。
+上传文档。`multipart/form-data`，字段名 `file`，支持 PDF / DOCX / TXT / MD，≤20MB。可选字段 `assistant_id`：指定后文档归属该助手；留空表示全局共享（所有助手可检索）。
 
 ```json
 // 响应 200
-{ "id": 3, "filename": "产品介绍.md", "file_type": "md", "chunk_count": 18, "created_at": "…" }
+{ "id": 3, "assistant_id": null, "filename": "产品介绍.md", "file_type": "md", "chunk_count": 18, "created_at": "…" }
 ```
 
 错误返回 `400`（类型不支持 / 解析失败 / 内容为空）或 `500`（向量索引失败）。
@@ -307,7 +370,7 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 
 ```json
 // 响应 200
-{ "documents": [ { "id": 3, "filename": "产品介绍.md", "file_type": "md", "chunk_count": 18, "created_at": "…" } ] }
+{ "documents": [ { "id": 3, "assistant_id": null, "filename": "产品介绍.md", "file_type": "md", "chunk_count": 18, "created_at": "…" } ] }
 ```
 
 ### DELETE /api/knowledge/documents/{id}
@@ -397,7 +460,7 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "0.6.3" }
+{ "status": "ok", "version": "0.6.4" }
 ```
 
 ### 静态资源

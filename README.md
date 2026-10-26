@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python"/>
   <img src="https://img.shields.io/badge/FastAPI-0.110+-green.svg" alt="FastAPI"/>
   <img src="https://img.shields.io/badge/docker-ready-green.svg" alt="Docker"/>
-  <img src="https://img.shields.io/badge/version-0.6.3-orange.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-0.6.4-orange.svg" alt="Version"/>
 </p>
 
 **一行代码嵌入任何 Web 系统，用对话连接用户与业务。**
@@ -35,7 +35,7 @@ LeadChat 是一个开源的 Web AI 助手（Web AI Interaction Layer）：官网
 
 - **一行代码嵌入**：单文件挂件，无运行时依赖，Shadow DOM 样式隔离，后端地址自动推导；
 - **可配置 AI Assistant**：通用问答、售后客服、内部 Copilot、需求收集、销售线索等场景各是一个 Assistant，独立配置话术、采集字段、上下文白名单与外观，各自有独立嵌入代码；
-- **RAG 知识库**：上传产品文档，AI 基于真实资料回答并附引用来源；
+- **RAG 知识库**：上传产品文档，AI 基于真实资料回答并附引用来源；文档可全局共享或归属指定助手，按助手隔离检索范围；
 - **业务数据交互（Business Data）**：Assistant 可以根据场景，选择性理解和沉淀对话中的结构化业务信息——姓名、电话、订单号、问题类型、预算等，字段类型与必填规则由你定义；LLM 在对话中自然抽取，缺什么追问什么，收齐后静默落库，全程不需要表单；
 - **宿主业务上下文（Web Context）**：嵌入方可把当前页面、记录 ID、用户套餐等扁平上下文传给助手，让回答贴合当下场景；服务端白名单加类型清洗，不额外暴露 Prompt 注入面；
 - **两种交互模式**：ASK（纯问答，默认）与 COLLECT（按配置采集结构化业务数据）。
@@ -49,12 +49,13 @@ LeadChat 是一个开源的 Web AI 助手（Web AI Interaction Layer）：官网
 - **采集数据统一落库（Collected Data）** — lead / ticket / requirement / appointment / custom 五种数据类型统一存入 collected_data 一张表
 - **Web Context 注入** — 通过 `LeadChat.init({ context: {...} })` 传入宿主系统上下文，白名单过滤后以业务上下文段落注入 Prompt；仅接受扁平标量值，嵌套或超长自动拒绝
 - **对话生命周期** — 闲置自动结束（阈值可配）、手动结束、删除时自动解绑采集数据
+- **事件推送（Webhook）** — 按助手配置把新对话 / 首条消息 / 数据收齐 / 对话关闭事件以 JSON POST 到业务系统，事件订阅可选、失败指数退避重试、投递全程留痕；事件信封带唯一 ID 供幂等去重
 
 ### 对话与知识
 
 - **流式对话（SSE）** — 回复逐 token 呈现；代理不支持时自动降级普通请求，非流式接口保留
 - **Markdown 渲染** — AI 回复中的标题、加粗、列表、引用、表格、行内/代码块在挂件与后台对话记录中直接排版（先转义后格式化，防注入）
-- **RAG 知识库** — 支持 PDF / DOCX / TXT / MD，自动解析、切片、向量化（ChromaDB），回答附带引用来源；内置本地 Embedding 模型，零配置、零额外 API 成本
+- **RAG 知识库** — 支持 PDF / DOCX / TXT / MD，自动解析、切片、向量化（ChromaDB），回答附带引用来源；内置本地 Embedding 模型，零配置、零额外 API 成本；文档可全局共享或指定归属助手，助手可选择「全局 + 专属」或「仅专属」知识范围（v0.6.4）
 - **主动触达** — 每个助手可独立配置欢迎语与定时自动弹出的引导气泡（文案与延迟均可配，默认不自动弹出）
 
 ### 挂件
@@ -193,10 +194,10 @@ docker compose up -d --build
 
 ```html
 <!-- 默认助手：不带助手标识 -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.3"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
 
 <!-- 指定助手：加 data-assistant 标识即可；后台「多助手」列表每个助手都有可复制的嵌入代码 -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.3" data-assistant="support"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4" data-assistant="support"></script>
 ```
 
 每个助手拥有独立的话术、欢迎语、自动弹出、外观与采集规则（未自定义项继承系统设置）。因此**一个 LeadChat 实例可同时服务多个网站/系统**：不同站点嵌不同助手，或多个站点共用同一助手；标识无效或助手停用时自动回退默认助手。
@@ -216,7 +217,7 @@ docker compose up -d --build
     }
   }]);
 </script>
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.3"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
 <script>
   // 运行时也可更新上下文（如 SPA 路由切换后）
   LeadChat.setContext({ page: "/orders/O-002", order_id: "O-002" });
@@ -237,8 +238,11 @@ docker compose up -d --build
 | `LeadChat.close()` | 收起聊天窗 |
 | `LeadChat.setMode(mode)` | 切换窗口模式：`"window"` 小窗 / `"fullscreen"` 全屏 |
 | `LeadChat.toggleFullscreen()` | 在小窗 / 全屏之间切换 |
+| `LeadChat.on(event, cb)` / `LeadChat.off(event, cb)` | 订阅 / 取消订阅挂件客户端事件（v0.6.4，支持脚本加载前队列 `["on", event, cb]`；`"*"` 订阅全部） |
 
 `init` 参数：`assistant`（ID 字符串或 `{ id }`）、`context`、`api`、`theme`、`position`、`title`、`welcome`、`icon`、`questions`（快捷问题字符串数组，覆盖后台配置）、`mode`（`"window"` / `"fullscreen"`，也可写 `fullscreen: true`）。
+
+客户端事件（v0.6.4）：`conversation.created`（首次拿到对话 ID）、`message.sent`（访客消息发出）、`reply.received`（一轮回复完成，回调参数即完整响应）、`data.collected`（结构化数据收齐）、`window.open` / `window.close`。业务系统集成（尤其需要服务端才知道的对话关闭事件）请使用后台按助手配置的 **Webhook**，见 [docs/API.md](docs/API.md)。
 
 **窗口模式与拖拽（v0.6.2）**
 
@@ -410,24 +414,25 @@ LeadChat 专注于 Web AI Interaction Layer，目标不是做 AI 中台或 Agent
 - [x] v0.6.0 多模型在线切换、厂商化模型管理、内置本地 Embedding
 - [x] v0.6.1 正在提高 LeadChat 的易用性：零配置开箱即用、模型服务按公有/私有分组并配真实品牌图标、后台配置傻瓜化
 - [x] v0.6.2 挂件交互体验：小窗/全屏双模式、浮动按钮与标题栏可拖拽（位置记忆、自动不出屏）、Esc 收起、Embed API 模式控制
-- [x] v0.6.3 快捷问题：按助手配置常见问题，访客打开窗口一键提问
+- [x] v0.6.3 快捷问题：按助手配置常见问题，访客打开窗口一键提问；挂件移动端适配（vw/vh、安全区、软键盘）
+- [x] v0.6.4 对话事件与 Webhook：按助手配置投递对话生命周期事件（含重试与投递记录）；Embed API 客户端事件订阅；助手独立模型与知识库范围配置
 
 ### v0.6 — Interaction Experience
 
 - [x] 多模型在线切换
 - [x] 快捷问题（Suggested Questions）（v0.6.3）
-- [ ] Webhook / Event Webhook
-- [ ] 助手独立模型与知识库配置
-- [ ] Embed API 增强
+- [x] 挂件移动端适配（v0.6.3）
+- [x] Conversation 事件 + Webhook（v0.6.4：新建/首条消息/数据收齐/关闭，按助手配置、失败重试、投递留痕）
+- [x] Embed API 增强（v0.6.4：客户端事件 on/off）
+- [x] 助手独立模型与知识库配置（v0.6.4：助手可固定对话模型；知识文档归属助手，按范围检索）
 - [x] 挂件交互体验优化（v0.6.2：小窗/全屏双模式、可拖拽）
-- [ ] Conversation 事件完善
 
 ### v0.7 — Retrieval & Context
 
 - [ ] BM25 + 向量混合检索
 - [ ] Reranking
 - [ ] 按元数据过滤检索
-- [ ] 助手级知识库
+- [x] 助手级知识库（v0.6.4：单集合 + 元数据过滤，按「全局 + 专属 / 仅专属」检索）
 - [ ] Web Context 增强
 - [ ] 上下文生命周期与安全策略
 - [ ] 检索链路与引用展示增强

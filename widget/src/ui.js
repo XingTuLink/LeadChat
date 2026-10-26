@@ -295,11 +295,13 @@ function initWidget(opts, remote) {
     // 仅精确指针（鼠标）自动聚焦；触屏端聚焦会强制弹出软键盘，访客可能只想先看欢迎语
     var finePointer = !window.matchMedia || window.matchMedia("(pointer: fine)").matches;
     if (finePointer) ui.input.focus();
+    if (typeof window.__lc_emit === "function") window.__lc_emit("window.open", {});
     if (typeof onWindowOpened === "function") onWindowOpened();
   }
   function closeWindow() {
     ui.window.classList.add("lc-window--hidden");
     root.classList.remove("lc-root--open");
+    if (typeof window.__lc_emit === "function") window.__lc_emit("window.close", {});
   }
   function toggleWindow() {
     if (ui.window.classList.contains("lc-window--hidden")) openWindow();

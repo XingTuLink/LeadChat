@@ -10,7 +10,8 @@ var LC_STATE = {
   assistantId: null,
   context: null,
   sending: false,
-  greeted: false
+  greeted: false,
+  convCreatedEmitted: false
 };
 
 function lcUUID() {
@@ -61,11 +62,17 @@ function lcShowSuggestions() {
   if (__lc_ui && __lc_ui.showSuggestions) __lc_ui.showSuggestions();
 }
 
+// 客户端事件订阅（v0.6.4）：由 embed.js 注册 window.__lc_emit
+function lcEmit(name, data) {
+  if (typeof window.__lc_emit === "function") window.__lc_emit(name, data || {});
+}
+
 function lcSendMessage() {
   var ui = __lc_ui.ui;
   var text = ui.input.value.trim();
   if (!text || LC_STATE.sending) return;
   if (__lc_ui.hideSuggestions) __lc_ui.hideSuggestions();
+  lcEmit("message.sent", { message: text });
   LC_STATE.sending = true;
   ui.sendBtn.disabled = true;
   ui.input.value = "";
@@ -85,10 +92,29 @@ function lcSendMessage() {
   }
   function rememberConv(res) {
     if (res.conversation_id) {
+      var isNew = !LC_STATE.conversationId;
       LC_STATE.conversationId = res.conversation_id;
       lcStorageSet(LC_CONVERSATION_KEY, res.conversation_id);
+      // 首次拿到服务端对话 ID（meta/done/非流式都会到这里，仅触发一次）
+      if (isNew && !LC_STATE.convCreatedEmitted) {
+        LC_STATE.convCreatedEmitted = true;
+        lcEmit("conversation.created", {
+          conversationId: res.conversation_id,
+          assistantId: res.assistant_id || LC_STATE.assistantId || null
+        });
+      }
     }
     if (res.assistant_id) LC_STATE.assistantId = res.assistant_id;
+  }
+  function emitReply(res) {
+    // 一轮回复完成；data_captured=true 时额外派发数据收齐事件
+    lcEmit("reply.received", res || {});
+    if (res && res.data_captured) {
+      lcEmit("data.collected", {
+        dataType: res.data_type || null,
+        conversationId: res.conversation_id || LC_STATE.conversationId || null
+      });
+    }
   }
   // 非流式兜底：旧后端 / 代理不支持 SSE / 流式中途断开 时走原链路
   function fallbackNonStream() {
@@ -99,6 +125,7 @@ function lcSendMessage() {
         rememberConv(res);
         // 业务数据在对话中由 AI 自动收集，无需弹窗表单；收集成功时回复中已含确认话术
         __lc_ui.appendMessage(false, res.reply, res.sources || []);
+        emitReply(res);
       })
       .catch(function () {
         __lc_ui.appendMessage(false, "网络异常，请稍后再试。");
@@ -129,6 +156,7 @@ function lcSendMessage() {
         // 极短回复可能整段在一个 chunk 后直接 done，也可能无 delta
         __lc_ui.appendMessage(false, d.reply || "", d.sources || []);
       }
+      emitReply(d);
     },
     onerror: function () { throw new Error("stream error event"); }
   })

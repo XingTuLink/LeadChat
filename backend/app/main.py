@@ -18,6 +18,7 @@ from app.routers import (
     config as config_router,
     knowledge,
     models,
+    webhooks,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -28,7 +29,7 @@ def _read_version() -> str:
     try:
         return (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
-        return "0.6.3"
+        return "0.6.4"
 
 
 VERSION = _read_version()
@@ -37,6 +38,9 @@ VERSION = _read_version()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    # 恢复上次进程中断遗留的 Webhook 投递（pending 超时记录重投）
+    from app.services.webhook import resume_pending_deliveries
+    await resume_pending_deliveries()
     logger.info("LeadChat v%s 启动完成", VERSION)
     yield
 
@@ -73,6 +77,7 @@ app.include_router(collected_data.router)
 app.include_router(assistants.router)
 app.include_router(config_router.router)
 app.include_router(models.router)
+app.include_router(webhooks.router)
 
 # 静态资源
 ADMIN_DIR = PROJECT_ROOT / "admin"

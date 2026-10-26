@@ -11,7 +11,7 @@ import chromadb
 from chromadb.config import Settings as ChromaSettings
 
 from app.config import settings
-from app.services import keyword_index
+from app.services import keyword_index, reranker
 
 logger = logging.getLogger("leadchat.rag")
 
@@ -173,7 +173,11 @@ async def search(
         keyword_results = []
     if vector_error is not None and not keyword_results:
         raise vector_error
-    return _rrf_fuse(vector_results, keyword_results, limit)
+    # 先按候选集融合；启用重排时再对候选重新排序，未启用则直接取 top_k
+    fused = _rrf_fuse(vector_results, keyword_results, candidates)
+    if fused and settings.rerank_api_url.strip():
+        return await reranker.rerank(query, fused, limit)
+    return fused[:limit]
 
 
 async def delete_documents(doc_id: str) -> None:

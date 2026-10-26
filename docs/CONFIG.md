@@ -41,6 +41,10 @@
 | `CHUNK_OVERLAP` | `50` | 相邻切片重叠字符数 |
 | `RAG_TOP_K` | `3` | 每次检索返回的相关片段数 |
 | `HISTORY_ROUNDS` | `10` | 携带的历史对话轮数 |
+| `RERANK_API_URL` | 空 | 可选 HTTP Rerank 接口完整地址；留空时保持 RRF 排序 |
+| `RERANK_API_KEY` | 空 | Rerank 接口 Bearer Token；无鉴权的内网服务可留空 |
+| `RERANK_MODEL` | 空 | 重排模型名，如 `BAAI/bge-reranker-v2-m3` |
+| `RERANK_TIMEOUT` | `10` | 单次重排请求超时（秒），失败自动回退 RRF |
 | `SMTP_HOST` | 空 | 邮件通知 SMTP 服务器；留空时邮件渠道自动跳过 |
 | `SMTP_PORT` | `587` | SMTP 端口；465 隐式 SSL 需同时设置 `SMTP_SSL=true` |
 | `SMTP_USER` | 空 | SMTP 登录账号（无认证的内网中继可留空） |
@@ -89,7 +93,7 @@
 <script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4"></script>
 ```
 
-运行期可随时调用 `LeadChat.setContext({...})` 更新（如 SPA 路由切换），详见 README「嵌入任意 Web 系统」。
+运行期可随时调用 `LeadChat.setContext({...})` 替换上下文、`LeadChat.updateContext({...})` 合并更新（如 SPA 路由切换），详见 README「嵌入任意 Web 系统」。
 
 挂件交互（v0.6.2）：
 
@@ -196,12 +200,22 @@
 
 ### 4. 业务上下文（Web Context）
 
-嵌入方通过 Embed API（`LeadChat.init({ context })` 或运行期 `LeadChat.setContext()`）传入宿主上下文（如 `order_id`、`plan`、登录用户 ID）。安全规则：
+嵌入方通过 Embed API（`LeadChat.init({ context })` 或运行期 `LeadChat.setContext()`）传入宿主上下文（如 `order_id`、`plan`、登录用户 ID）。
+
+挂件默认还会自动附带当前页面信息，无需宿主额外配置：
+
+- `page_url`：当前页面完整地址（去掉 `#` 锚点）；
+- `page_title`：页面标题；
+- `page_referrer`：来源页面（去掉 `#` 锚点）；
+- 宿主传入的同名键会覆盖自动值；设置 `autoContext: false` 或 `data-auto-context="false"` 可完全关闭自动采集；
+- SPA 路由切换后可调用 `LeadChat.updateContext({ ... })` 合并更新，`null` 表示移除某个键；`clearContext()` 清空宿主上下文；`getPageContext()` 只读查看自动采集结果。
+
+安全规则：
 
 - 仅接受扁平的标量键值（字符串/数字/布尔），嵌套对象、数组一律拒绝；
 - 最多 20 个键，键 ≤50 字符，单个值 ≤500 字符；
-- 仅当助手配置了上下文白名单（`allowed_fields`）时按白名单过滤；白名单为空数组表示不限制；
-- 清洗后的上下文以独立段落注入 Prompt，供模型参考，不会写入采集数据。
+- 仅当助手配置了上下文白名单（`allowed_fields`）时按白名单过滤；白名单为空数组表示不限制。填写白名单时，自动页面字段（`page_url` / `page_title` / `page_referrer`）也需要加入白名单才会生效；
+- 清洗后的上下文以独立段落注入 Prompt，常见键（页面 URL、标题、订单号、用户 ID 等）会转成中文标签；不会写入采集数据。
 
 ### 5. 接待设置与挂件外观（每个助手独立）
 

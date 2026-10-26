@@ -1,6 +1,7 @@
 """知识库管理接口（管理端）"""
 import asyncio
 import logging
+from datetime import date
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import select
@@ -12,7 +13,7 @@ from app.models.assistant import Assistant
 from app.models.knowledge import KnowledgeDocument
 from app.routers.auth import verify_admin
 from app.schemas.knowledge import DocumentListResponse, DocumentOut, SearchResponse
-from app.services import keyword_index, rag
+from app.services import keyword_index, knowledge_filter, rag
 from app.services.document import SUPPORTED_TYPES, parse_file, save_upload
 from app.utils.text_splitter import split_text
 
@@ -126,7 +127,28 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db)):
 async def search_knowledge(
     query: str = Query(min_length=1),
     top_k: int = Query(default=3, ge=1, le=20),
+    file_type: str | None = Query(default=None, description="文件类型：pdf/docx/txt/md"),
+    filename: str | None = Query(default=None, description="文件名包含关键词（模糊匹配）"),
+    assistant_id: str | None = Query(default=None, description="只检索归属该助手的文档"),
+    global_only: bool = Query(default=False, description="只检索全局共享文档"),
+    created_from: date | None = Query(default=None, description="上传日期下限（含）"),
+    created_to: date | None = Query(default=None, description="上传日期上限（含）"),
+    db: AsyncSession = Depends(get_db),
 ):
-    """知识库混合检索（向量 + BM25，RRF 融合；调试用）"""
-    results = await rag.search(query, top_k=top_k)
+    """知识库混合检索（调试用）：支持按文档元数据过滤检索范围"""
+    if created_from and created_to and created_from > created_to:
+        raise HTTPException(status_code=400, detail="created_from 不能晚于 created_to")
+    if assistant_id and global_only:
+        raise HTTPException(status_code=400, detail="assistant_id 与 global_only 不能同时使用")
+
+    doc_ids = await knowledge_filter.resolve_doc_ids(
+        db,
+        file_type=file_type,
+        filename=filename,
+        assistant_id=assistant_id,
+        global_only=global_only,
+        created_from=created_from,
+        created_to=created_to,
+    )
+    results = await rag.search(query, top_k=top_k, doc_ids=doc_ids)
     return {"results": results}

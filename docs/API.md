@@ -398,14 +398,31 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 
 ### GET /api/knowledge/search
 
-混合检索调试（向量 + BM25 关键词，RRF 融合）。查询参数：`query`（必填）、`top_k`（默认3，1-20）。
+混合检索调试（向量 + BM25 关键词，RRF 融合；配置 `RERANK_API_URL` 时会再经过重排）。查询参数：
+
+| 参数 | 必填 | 说明 |
+| --- | --- | --- |
+| `query` | 是 | 检索问题 |
+| `top_k` | 否 | 返回条数，默认 3，范围 1-20 |
+| `file_type` | 否 | 文件类型：`pdf` / `docx` / `txt` / `md` |
+| `filename` | 否 | 文件名包含关键词（模糊匹配，`%`/`_` 按字面量处理） |
+| `assistant_id` | 否 | 只检索归属该助手的文档 |
+| `global_only` | 否 | 只检索全局共享文档；不能与 `assistant_id` 同时使用 |
+| `created_from` | 否 | 上传日期下限（含），格式 `YYYY-MM-DD` |
+| `created_to` | 否 | 上传日期上限（含），格式 `YYYY-MM-DD` |
+
+条件之间为 AND 关系；全部省略时检索全部文档。示例：
+
+```
+GET /api/knowledge/search?query=退款&file_type=pdf&created_from=2026-01-01
+```
 
 ```json
 // 响应 200
 { "results": [ { "content": "…", "doc_id": "3", "chunk_index": 0, "filename": "产品介绍.md", "score": 0.87 } ] }
 ```
 
-> `score` 为两路融合分（0~1）：同一片段被向量与关键词同时命中时得分更高；单路命中最高 0.5。
+> 未启用重排时，`score` 为两路 RRF 融合分（0~1）：同一片段被向量与关键词同时命中时得分更高；单路命中最高 0.5。启用重排后，`score` 为 Rerank 模型的相关性分（非 0~1 区间会做 min-max 归一），排序以重排结果为准。
 
 ---
 

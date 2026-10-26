@@ -37,7 +37,7 @@ LeadChat 是一个开源的 Web AI 助手（Web AI Interaction Layer）：官网
 - **可配置 AI Assistant**：通用问答、售后客服、内部 Copilot、需求收集、销售线索等场景各是一个 Assistant，独立配置话术、采集字段、上下文白名单与外观，各自有独立嵌入代码；
 - **RAG 知识库**：上传产品文档，AI 基于真实资料回答并附引用来源；文档可全局共享或归属指定助手，按助手隔离检索范围；
 - **业务数据交互（Business Data）**：Assistant 可以根据场景，选择性理解和沉淀对话中的结构化业务信息——姓名、电话、订单号、问题类型、预算等，字段类型与必填规则由你定义；LLM 在对话中自然抽取，缺什么追问什么，收齐后静默落库，全程不需要表单；
-- **宿主业务上下文（Web Context）**：嵌入方可把当前页面、记录 ID、用户套餐等扁平上下文传给助手，让回答贴合当下场景；服务端白名单加类型清洗，不额外暴露 Prompt 注入面；
+- **宿主业务上下文（Web Context）**：挂件默认自动附带当前页面 URL / 标题 / 来源页，宿主也可通过 `context` 传入记录 ID、用户套餐等扁平上下文，让回答贴合当下场景；支持运行时合并、清空与 SPA 路由切换；服务端白名单加类型清洗，不额外暴露 Prompt 注入面；
 - **两种交互模式**：ASK（纯问答，默认）与 COLLECT（按配置采集结构化业务数据）。
 
 ## 特性
@@ -47,7 +47,7 @@ LeadChat 是一个开源的 Web AI 助手（Web AI Interaction Layer）：官网
 - **可配置 AI Assistant** — 内置通用问答 / 售后客服 / 内部 Copilot / 需求收集 / 销售线索 5 个场景模板（销售线索置末，仅为场景之一）。一个后端可以为不同页面、不同业务系统挂载不同助手，话术、采集字段、上下文白名单、外观各自独立配置；默认 General Assistant 不带任何采集字段
 - **业务字段（Business Fields）** — string / text / number / enum / phone / email 六种字段类型，必填规则自定义；LLM 每轮对话自动抽取，带质量门禁（电话位数、邮箱格式、占位词/否定词过滤），不编造信息；字段不齐时自然追问
 - **采集数据统一落库（Collected Data）** — lead / ticket / requirement / appointment / custom 五种数据类型统一存入 collected_data 一张表
-- **Web Context 注入** — 通过 `LeadChat.init({ context: {...} })` 传入宿主系统上下文，白名单过滤后以业务上下文段落注入 Prompt；仅接受扁平标量值，嵌套或超长自动拒绝
+- **Web Context 注入** — 挂件自动附带 `page_url` / `page_title` / `page_referrer`，宿主可通过 `LeadChat.init({ context })` 或运行期 `setContext/updateContext` 补充业务上下文；白名单过滤后以业务上下文段落注入 Prompt，常见键使用中文标签；仅接受扁平标量值，嵌套或超长自动拒绝；`autoContext: false` 可关闭自动页面采集
 - **对话生命周期** — 闲置自动结束（阈值可配）、手动结束、删除时自动解绑采集数据
 - **事件推送（Webhook）** — 按助手配置把新对话 / 首条消息 / 数据收齐 / 对话关闭事件以 JSON POST 到业务系统，事件订阅可选、失败指数退避重试、投递全程留痕；事件信封带唯一 ID 供幂等去重
 
@@ -55,7 +55,7 @@ LeadChat 是一个开源的 Web AI 助手（Web AI Interaction Layer）：官网
 
 - **流式对话（SSE）** — 回复逐 token 呈现；代理不支持时自动降级普通请求，非流式接口保留
 - **Markdown 渲染** — AI 回复中的标题、加粗、列表、引用、表格、行内/代码块在挂件与后台对话记录中直接排版（先转义后格式化，防注入）
-- **RAG 知识库** — 支持 PDF / DOCX / TXT / MD，自动解析、切片、向量化（ChromaDB），回答附带引用来源；内置本地 Embedding 模型，零配置、零额外 API 成本；文档可全局共享或指定归属助手，助手可选择「全局 + 专属」或「仅专属」知识范围（v0.6.4）；检索采用「向量 + BM25 关键词」混合召回并按 RRF 融合，专有名词与精确词也能命中，无需 Elasticsearch 等额外服务
+- **RAG 知识库** — 支持 PDF / DOCX / TXT / MD，自动解析、切片、向量化（ChromaDB），回答附带引用来源；内置本地 Embedding 模型，零配置、零额外 API 成本；文档可全局共享或指定归属助手，助手可选择「全局 + 专属」或「仅专属」知识范围（v0.6.4）；检索采用「向量 + BM25 关键词」混合召回并按 RRF 融合，专有名词与精确词也能命中，无需 Elasticsearch 等额外服务；可选接入 HTTP Rerank API 对候选重新排序，未配置或调用失败时自动回退 RRF（v0.7.3）；检索可按文档元数据过滤：文件类型、文件名模糊匹配、归属助手、全局共享、上传日期范围（v0.7.4）
 - **主动触达** — 每个助手可独立配置欢迎语与定时自动弹出的引导气泡（文案与延迟均可配，默认不自动弹出）
 
 ### 挂件
@@ -222,6 +222,7 @@ docker compose up -d --build
 <script>
   // 运行时也可更新上下文（如 SPA 路由切换后）
   LeadChat.setContext({ page: "/orders/O-002", order_id: "O-002" });
+  LeadChat.updateContext({ plan: "pro" });   // 合并式更新；传 null 移除某个键
   LeadChat.open();
 </script>
 ```
@@ -233,15 +234,18 @@ docker compose up -d --build
 | 方法 | 说明 |
 |---|---|
 | `LeadChat.init(options)` | 初始化；脚本加载前用队列调用，加载后直接调用 |
-| `LeadChat.setContext(ctx)` | 更新业务上下文（每轮消息上送，服务端按白名单过滤） |
-| `LeadChat.getContext()` | 读取当前上下文 |
+| `LeadChat.setContext(ctx)` | 替换业务上下文（每轮消息上送，服务端按白名单过滤） |
+| `LeadChat.updateContext(patch)` | 合并式更新上下文，`null` / `undefined` 表示移除该键（v0.7.5） |
+| `LeadChat.clearContext()` | 清空宿主业务上下文（自动页面上下文仍可按开关采集） |
+| `LeadChat.getContext()` | 读取当前宿主上下文 |
+| `LeadChat.getPageContext()` | 读取挂件自动采集的页面上下文（只读，便于排查） |
 | `LeadChat.open(options?)` | 打开聊天窗；可传 `{ mode: "fullscreen" }` 或 `{ fullscreen: true }` 以全屏打开 |
 | `LeadChat.close()` | 收起聊天窗 |
 | `LeadChat.setMode(mode)` | 切换窗口模式：`"window"` 小窗 / `"fullscreen"` 全屏 |
 | `LeadChat.toggleFullscreen()` | 在小窗 / 全屏之间切换 |
 | `LeadChat.on(event, cb)` / `LeadChat.off(event, cb)` | 订阅 / 取消订阅挂件客户端事件（v0.6.4，支持脚本加载前队列 `["on", event, cb]`；`"*"` 订阅全部） |
 
-`init` 参数：`assistant`（ID 字符串或 `{ id }`）、`context`、`api`、`theme`、`position`、`title`、`welcome`、`icon`、`questions`（快捷问题字符串数组，覆盖后台配置）、`mode`（`"window"` / `"fullscreen"`，也可写 `fullscreen: true`）。
+`init` 参数：`assistant`（ID 字符串或 `{ id }`）、`context`、`autoContext`（默认 `true`；设为 `false` 关闭页面 URL/标题/来源自动采集，也可用 `data-auto-context="false"`）、`api`、`theme`、`position`、`title`、`welcome`、`icon`、`questions`（快捷问题字符串数组，覆盖后台配置）、`mode`（`"window"` / `"fullscreen"`，也可写 `fullscreen: true`）。
 
 客户端事件（v0.6.4）：`conversation.created`（首次拿到对话 ID）、`message.sent`（访客消息发出）、`reply.received`（一轮回复完成，回调参数即完整响应）、`data.collected`（结构化数据收齐）、`window.open` / `window.close`。业务系统集成（尤其需要服务端才知道的对话关闭事件）请使用后台按助手配置的 **Webhook**，见 [docs/API.md](docs/API.md)。
 
@@ -432,10 +436,10 @@ LeadChat 专注于 Web AI Interaction Layer，目标不是做 AI 中台或 Agent
 
 - [x] BM25 + 向量混合检索（v0.7.1：SQLite FTS5 二元分词关键词索引 + 向量召回，RRF 融合；无需额外服务，离线可用）
 - [x] 消息通知渠道（v0.7.2：邮件 / 企业微信 / 钉钉，助手级；首条消息 + 数据收齐，异步重试）
-- [ ] Reranking
-- [ ] 按元数据过滤检索
+- [x] Reranking（v0.7.3：可选 HTTP Rerank API，兼容硅基流动 / Cohere / Jina；未配置或失败自动回退 RRF）
+- [x] 按元数据过滤检索（v0.7.4：文件类型 / 文件名模糊 / 归属助手 / 全局共享 / 上传日期范围，检索接口可直接过滤）
 - [x] 助手级知识库（v0.6.4：单集合 + 元数据过滤，按「全局 + 专属 / 仅专属」检索）
-- [ ] Web Context 增强
+- [x] Web Context 增强（v0.7.5：挂件自动附带页面 URL / 标题 / 来源，宿主上下文优先；新增 updateContext / clearContext / getPageContext；常见键中文标签）
 - [ ] 上下文生命周期与安全策略
 - [ ] 检索链路与引用展示增强
 

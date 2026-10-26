@@ -37,7 +37,7 @@ Wiring AI into an existing web system usually means building a chat UI, conversa
 - **Configurable AI assistants**: general Q&A, customer support, internal Copilot, requirement intake and sales-lead capture are separate Assistants, each with its own instructions, collection fields, context whitelist, look & feel and embed snippet;
 - **RAG knowledge base**: upload documents and the AI answers from real materials with cited sources; documents can be shared globally or assigned to a specific assistant, so each assistant retrieves only what it should see;
 - **Business data interaction (Business Data)**: depending on the scenario, an Assistant can understand and persist structured business information from the conversation — names, phone numbers, order IDs, issue types, budgets, etc. Field types and required rules are yours to define; the LLM extracts values naturally, asks for missing ones, and stores complete records silently. No forms needed;
-- **Host business context (Web Context)**: pass the current page, record ID or user plan as flat context so answers fit the situation; server-side whitelisting and type sanitization keep the prompt-injection surface small;
+- **Host business context (Web Context)**: the widget automatically includes the current page URL, title and referrer, while hosts can pass record IDs, plans and other flat context; runtime merge/clear supports SPA route changes; server-side whitelisting and type sanitization keep the prompt-injection surface small;
 - **Two interaction modes**: ASK (pure Q&A, the default) and COLLECT (structured data capture per configuration).
 
 ## Features
@@ -47,7 +47,7 @@ Wiring AI into an existing web system usually means building a chat UI, conversa
 - **Configurable AI assistants** — five built-in scenario templates (general Q&A / support / internal Copilot / requirement intake / sales leads, with sales listed last as just one scenario). One backend can mount different assistants on different pages or systems, each with independent instructions, fields, context whitelist and look & feel; the default General Assistant has no capture fields
 - **Business Fields** — six field types (string / text / number / enum / phone / email) with custom required rules; the LLM extracts values every turn with quality gates (phone length, email format, placeholder/negation filtering) and does not fabricate information, following up naturally for missing values
 - **Unified Collected Data store** — lead / ticket / requirement / appointment / custom types all go into one `collected_data` table
-- **Web Context injection** — pass host-system context through `LeadChat.init({ context: {...} })`; whitelisted keys are injected into the prompt as a business-context block; only flat scalar values are accepted (nested/oversized values rejected)
+- **Web Context injection** — the widget automatically sends `page_url` / `page_title` / `page_referrer`, and hosts can add business context via `LeadChat.init({ context })` or `setContext/updateContext` at runtime; whitelisted keys are injected as a business-context block with friendly labels; only flat scalar values are accepted (nested/oversized values rejected); set `autoContext: false` to opt out of automatic page capture
 - **Conversation lifecycle** — auto-close after idle timeout (configurable), manual close, automatic unbinding of collected data on deletion
 - **Webhook events** — per-assistant JSON POST for conversation created / first message / data captured / conversation closed; selectable subscriptions, exponential-backoff retries, full delivery logging; every envelope carries a unique ID for idempotent de-duplication
 
@@ -224,6 +224,7 @@ Each assistant has its own prompt, welcome message, auto-popup, appearance and c
 <script>
   // Context can be updated at runtime (e.g. after SPA route changes)
   LeadChat.setContext({ page: "/orders/O-002", order_id: "O-002" });
+  LeadChat.updateContext({ plan: "pro" });   // merge; pass null to remove a key
   LeadChat.open();
 </script>
 ```
@@ -235,15 +236,18 @@ Mount different assistants on different pages: `support` on after-sales pages, `
 | Method | Description |
 |---|---|
 | `LeadChat.init(options)` | Initialize; queue the call before the script loads, or call directly afterwards |
-| `LeadChat.setContext(ctx)` | Update business context (sent on every message, filtered by the server whitelist) |
-| `LeadChat.getContext()` | Read the current context |
+| `LeadChat.setContext(ctx)` | Replace business context (sent on every message, filtered by the server whitelist) |
+| `LeadChat.updateContext(patch)` | Merge context updates; `null` / `undefined` removes a key (v0.7.5) |
+| `LeadChat.clearContext()` | Clear host context (automatic page context still follows the autoContext switch) |
+| `LeadChat.getContext()` | Read the current host context |
+| `LeadChat.getPageContext()` | Read the widget-collected page context (read-only, useful for debugging) |
 | `LeadChat.open(options?)` | Open the chat window; pass `{ mode: "fullscreen" }` or `{ fullscreen: true }` to open fullscreen |
 | `LeadChat.close()` | Close the chat window |
 | `LeadChat.setMode(mode)` | Set window mode: `"window"` or `"fullscreen"` |
 | `LeadChat.toggleFullscreen()` | Toggle between windowed and fullscreen |
 | `LeadChat.on(event, cb)` / `LeadChat.off(event, cb)` | Subscribe / unsubscribe to client-side events (v0.6.4; pre-load queue `["on", event, cb]` supported; `"*"` listens to all) |
 
-`init` options: `assistant` (ID string or `{ id }`), `context`, `api`, `theme`, `position`, `title`, `welcome`, `icon`, `questions` (array of suggested-question strings, overriding the admin settings), `mode` (`"window"` / `"fullscreen"`; `fullscreen: true` also accepted).
+`init` options: `assistant` (ID string or `{ id }`), `context`, `autoContext` (default `true`; `false` disables automatic page URL/title/referrer capture, also available as `data-auto-context="false"`), `api`, `theme`, `position`, `title`, `welcome`, `icon`, `questions` (array of suggested-question strings, overriding the admin settings), `mode` (`"window"` / `"fullscreen"`; `fullscreen: true` also accepted).
 
 Client-side events (v0.6.4): `conversation.created` (first conversation ID received), `message.sent` (visitor message sent), `reply.received` (a reply finished; callback gets the full response payload), `data.collected` (structured data captured), `window.open` / `window.close`. For business-system integration — especially server-only events like conversation close — configure the per-assistant **Webhook** in the admin panel; see [docs/API.md](docs/API.md).
 
@@ -432,11 +436,11 @@ LeadChat focuses on the Web AI Interaction Layer. It is not meant to become an A
 
 ### v0.7 — Retrieval & Context
 
-- [ ] BM25 + vector hybrid search
-- [ ] Reranking
-- [ ] Metadata-filtered retrieval
+- [x] BM25 + vector hybrid search
+- [x] Reranking (v0.7.3: optional HTTP rerank API for SiliconFlow / Cohere / Jina, automatic RRF fallback)
+- [x] Metadata-filtered retrieval (v0.7.4: file type / filename substring / assistant ownership / shared-only / upload date range)
 - [x] Per-assistant knowledge bases (v0.6.4: single collection + metadata filtering, "shared + own" / "own only")
-- [ ] Web Context enhancements
+- [x] Web Context enhancements (v0.7.5: automatic page URL/title/referrer, host overrides, updateContext/clearContext/getPageContext, friendly labels)
 - [ ] Context lifecycle and security policies
 - [ ] Retrieval trace and citation improvements
 

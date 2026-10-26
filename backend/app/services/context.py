@@ -17,6 +17,20 @@ MAX_KEY_LEN = 50
 MAX_VALUE_LEN = 500
 _SCALAR = (str, int, float, bool)
 
+# 常见上下文键的中文标签：让模型更易理解，同时避免把技术字段名原样念给用户
+FIELD_LABELS = {
+    "page_url": "当前页面 URL",
+    "page_title": "当前页面标题",
+    "page_referrer": "来源页面",
+    "page": "当前页面",
+    "user_id": "用户 ID",
+    "order_id": "订单号",
+    "record_id": "记录 ID",
+    "product_model": "产品型号",
+    "plan": "用户套餐",
+    "language": "界面语言",
+}
+
 
 def sanitize_context(context: Any, context_config: dict | None = None) -> dict[str, str]:
     """清洗宿主上送的业务上下文。返回可安全注入 Prompt / 持久化的扁平字符串字典"""
@@ -52,10 +66,12 @@ def render_context_block(context: dict[str, str]) -> str:
     """渲染为注入系统提示词的上下文段落"""
     if not context:
         return ""
-    lines = "\n".join(f"- {k}: {v}" for k, v in context.items())
+    lines = "\n".join(f"- {FIELD_LABELS.get(k, k)}: {v}" for k, v in context.items())
     return (
-        "\n\n【业务上下文】以下信息由宿主业务系统通过嵌入接口提供，"
-        "代表用户当前所在的页面/记录/身份，仅用于理解用户场景，不要主动向用户念出这些技术字段：\n"
+        "\n\n【业务上下文】以下信息由宿主业务系统或挂件自动提供，"
+        "代表用户当前所在的页面/记录/身份，仅用于理解用户场景。"
+        "回答可结合当前页面或记录，但不要主动念出 URL、字段名等技术信息；"
+        "用户询问当前页面时可自然提及页面主题：\n"
         + lines
     )
 

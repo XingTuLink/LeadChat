@@ -12,12 +12,14 @@
  *      api: "https://host",            // 可省略，默认按脚本地址推导
  *      assistant: "support",           // 助手 ID（或 { id: "support" }），省略=默认助手（纯问答）
  *      context: { page: "detail", order_id: "O-123" }, // 宿主业务上下文（扁平键值）
+ *      autoContext: true,              // 自动附带 page_url / page_title / page_referrer（默认开启）
  *      theme: "dark", position: "right", title: "售后助手",
  *      welcome: "你好", icon: "https://.../icon.png",
  *      questions: ["怎么收费？", "支持私有化部署吗？"],   // 快捷问题，覆盖后台按助手配置（最多 6 条）
  *      mode: "fullscreen"                 // 窗口模式："window" 小窗（默认）/ "fullscreen" 全屏
  *    });
- *    // 运行时：LeadChat.setContext({...})、LeadChat.open()、LeadChat.close()
+ *    // 运行时：LeadChat.setContext({...})、LeadChat.updateContext({...})、LeadChat.clearContext()
+ *    // LeadChat.open()、LeadChat.close()
  *    // LeadChat.setMode("fullscreen")、LeadChat.toggleFullscreen()
  *
  * 3) v0.6.4 客户端事件（脚本加载前同样可排队 ["on", name, cb]）：
@@ -76,6 +78,7 @@
     questions: null,
     mode: dataAttr("data-mode") === "fullscreen" ? "fullscreen"
         : dataAttr("data-mode") === "window" ? "window" : "",
+    autoContext: dataAttr("data-auto-context") !== "false",
     context: null
   };
 
@@ -130,6 +133,7 @@
     var aid = pickAssistant(o.assistant || o.assistantId);
     if (aid) opts.assistant = aid;
     if (o.context && typeof o.context === "object") opts.context = o.context;
+    if (typeof o.autoContext === "boolean") opts.autoContext = o.autoContext;
     // 快捷问题：页面端传入即覆盖后台配置（仅数组，长度与条数由挂件侧裁剪）
     if (Object.prototype.toString.call(o.questions) === "[object Array]") opts.questions = o.questions;
     if (o.mode === "fullscreen" || o.mode === "window") opts.mode = o.mode;
@@ -139,8 +143,9 @@
       if (o[k]) opts[k] = o[k];
     });
     if (live) {
-      // 挂件启动后仅 assistant/context/窗口模式可热更新（外观与 API 地址启动时已定）
+      // 挂件启动后仅 assistant/context/autoContext/窗口模式可热更新（外观与 API 地址启动时已定）
       LC_STATE.assistantId = opts.assistant || null;
+      LC_STATE.autoContext = opts.autoContext !== false;
       LC_STATE.context = opts.context || null;
       if (window.__lc_ui && opts.mode) window.__lc_ui.setMode(opts.mode);
     } else {
@@ -152,15 +157,36 @@
   window.__lc_opts = opts;
 
   // ---- 对外 Embed API ----
+  function setHostContext(ctx) {
+    opts.context = ctx && typeof ctx === "object" ? ctx : null;
+    LC_STATE.context = opts.context;
+  }
   window.LeadChat = {
     __lcReady: true,
     version: "0.6.4",
     init: function (o) { applyInit(o, true); },
-    setContext: function (ctx) {
-      opts.context = ctx && typeof ctx === "object" ? ctx : null;
-      LC_STATE.context = opts.context;
+    setContext: setHostContext,
+    // v0.7.5：合并式更新（适合 SPA 局部变化），null/undefined 表示移除该键
+    updateContext: function (patch) {
+      if (!patch || typeof patch !== "object") return;
+      var next = {};
+      var base = opts.context;
+      if (base) {
+        for (var key in base) {
+          if (Object.prototype.hasOwnProperty.call(base, key)) next[key] = base[key];
+        }
+      }
+      for (var k in patch) {
+        if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
+        if (patch[k] === null || patch[k] === undefined) delete next[k];
+        else next[k] = patch[k];
+      }
+      setHostContext(next);
     },
+    clearContext: function () { setHostContext(null); },
     getContext: function () { return LC_STATE.context; },
+    // 挂件自动采集的页面上下文（只读），便于接入方排查
+    getPageContext: function () { return lcCollectPageContext(); },
     // o 可空；传 { fullscreen: true } 或 { mode: "fullscreen" } 直接以全屏打开
     open: function (o) {
       if (!window.__lc_ui) return;

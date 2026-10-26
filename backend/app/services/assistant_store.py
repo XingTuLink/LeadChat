@@ -118,7 +118,10 @@ SCENARIO_TEMPLATES: dict[str, dict[str, Any]] = {
             {"key": "phone", "label": "联系电话", "type": "phone", "required": False},
             {"key": "issue_detail", "label": "问题描述", "type": "text", "required": False},
         ],
-        "context": {"allowed_fields": ["page", "user_id", "order_id", "product_model"], "max_keys": 20},
+        "context": {"allowed_fields": [
+            "page", "page_url", "page_title", "page_referrer",
+            "user_id", "order_id", "product_model",
+        ], "max_keys": 20},
         "ui": {},
     },
     "internal": {

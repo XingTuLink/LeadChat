@@ -34,6 +34,51 @@ function lcChatPayload(conversationId, message, visitorId, assistantId, context)
   return body;
 }
 
+/**
+ * v0.7.5 Web Context 增强：自动采集当前页面基础上下文。
+ * 仅包含页面 URL（去掉 hash）、页面标题、来源页，不读取页面正文或用户输入；
+ * 宿主通过 init/setContext 传入的同名键会覆盖自动值，可用 autoContext:false 关闭。
+ */
+function lcCollectPageContext() {
+  var ctx = {};
+  function put(key, value) {
+    if (typeof value !== "string") return;
+    value = value.trim();
+    if (value) ctx[key] = value.slice(0, 500);
+  }
+  try {
+    if (typeof location !== "undefined" && location.href) {
+      put("page_url", String(location.href).split("#")[0]);
+    }
+  } catch (e) { /* 某些沙箱环境访问 location 可能抛错 */ }
+  try {
+    if (typeof document !== "undefined") put("page_title", document.title);
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof document !== "undefined" && document.referrer) {
+      put("page_referrer", String(document.referrer).split("#")[0]);
+    }
+  } catch (e) { /* ignore */ }
+  return ctx;
+}
+
+/** 合并自动页面上下文与宿主上下文；宿主值优先，null/undefined 表示移除该键 */
+function lcMergeContexts(auto, host) {
+  var out = {};
+  function copy(src) {
+    if (!src || typeof src !== "object") return;
+    for (var key in src) {
+      if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+      var value = src[key];
+      if (value === null || value === undefined) delete out[key];
+      else out[key] = value;
+    }
+  }
+  copy(auto);
+  copy(host);
+  return out;
+}
+
 function apiSendChat(conversationId, message, visitorId, assistantId, context) {
   return lcRequest(
     "POST", "/api/chat/message",

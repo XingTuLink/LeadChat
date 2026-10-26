@@ -1029,7 +1029,7 @@ html, body { margin: 0; padding: 0; }
           <a-form-item label="业务上下文白名单">
             <a-input v-model:value="assistantForm.contextKeys" style="max-width:520px"
                      placeholder="page, order_id, product_id（留空 = 不限制键名）"></a-input>
-            <div class="muted">嵌入方通过 LeadChat.init 的 context 参数传入宿主上下文；仅白名单键名会进入 Prompt</div>
+            <div class="muted">嵌入方通过 LeadChat.init 的 context 参数传入宿主上下文；仅白名单键名会进入 Prompt。挂件默认自动附带 page_url / page_title / page_referrer，若填写了白名单，需要把这些键也加入白名单才会生效</div>
           </a-form-item>
         </div>
       </div>

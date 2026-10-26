@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     rag_top_k: int = 3
     history_rounds: int = 10
 
+    # ---- 重排（可选，HTTP Rerank API）----
+    # 未配置 RERANK_API_URL 时保持 RRF 排序；调用失败/超时自动回退 RRF，不影响检索可用性
+    rerank_api_url: str = ""             # 完整接口地址，如 https://api.siliconflow.cn/v1/rerank
+    rerank_api_key: str = ""             # Bearer Token；无鉴权的内网服务可留空
+    rerank_model: str = ""               # 模型名，如 BAAI/bge-reranker-v2-m3
+    rerank_timeout: int = 10             # 单次重排请求超时（秒）
+
     # ---- 消息通知（全局 SMTP，助手级配置收件人 / 机器人地址）----
     # 未配置 SMTP_HOST 时邮件渠道自动跳过，其它渠道不受影响
     smtp_host: str = ""

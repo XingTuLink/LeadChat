@@ -9,6 +9,7 @@ var LC_STATE = {
   visitorId: null,
   assistantId: null,
   context: null,
+  autoContext: true,
   sending: false,
   greeted: false,
   convCreatedEmitted: false
@@ -67,6 +68,12 @@ function lcEmit(name, data) {
   if (typeof window.__lc_emit === "function") window.__lc_emit(name, data || {});
 }
 
+/** 本轮实际发送的上下文：自动页面信息 + 宿主上下文（宿主优先，可关闭自动采集） */
+function lcEffectiveContext() {
+  if (LC_STATE.autoContext === false) return LC_STATE.context;
+  return lcMergeContexts(lcCollectPageContext(), LC_STATE.context);
+}
+
 function lcSendMessage() {
   var ui = __lc_ui.ui;
   var text = ui.input.value.trim();
@@ -119,7 +126,7 @@ function lcSendMessage() {
   // 非流式兜底：旧后端 / 代理不支持 SSE / 流式中途断开 时走原链路
   function fallbackNonStream() {
     return apiSendChat(
-      LC_STATE.conversationId, text, LC_STATE.visitorId, LC_STATE.assistantId, LC_STATE.context
+      LC_STATE.conversationId, text, LC_STATE.visitorId, LC_STATE.assistantId, lcEffectiveContext()
     )
       .then(function (res) {
         rememberConv(res);
@@ -133,7 +140,7 @@ function lcSendMessage() {
   }
 
   var payload = lcChatPayload(
-    LC_STATE.conversationId, text, LC_STATE.visitorId, LC_STATE.assistantId, LC_STATE.context
+    LC_STATE.conversationId, text, LC_STATE.visitorId, LC_STATE.assistantId, lcEffectiveContext()
   );
   apiStreamChat(payload, {
     onmeta: function (d) { rememberConv(d); },
@@ -188,6 +195,7 @@ function initChat() {
   // v0.4：嵌入初始化传入的助手 ID 与宿主业务上下文
   var bootOpts = window.__lc_opts || {};
   LC_STATE.assistantId = bootOpts.assistant || null;
+  LC_STATE.autoContext = bootOpts.autoContext !== false;
   LC_STATE.context = bootOpts.context && typeof bootOpts.context === "object" ? bootOpts.context : null;
   if (!LC_STATE.visitorId) {
     LC_STATE.visitorId = lcUUID();

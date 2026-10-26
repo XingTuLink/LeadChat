@@ -38,6 +38,13 @@ VERSION = _read_version()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    # 关键词索引（BM25）与知识库对齐：补齐历史文档、清理残留，保证混合检索可用
+    try:
+        from app.services.keyword_index import ensure_synced
+
+        await ensure_synced()
+    except Exception as e:  # noqa: BLE001  索引异常不应阻塞服务启动
+        logger.warning("关键词索引初始化失败: %s", e)
     # 恢复上次进程中断遗留的 Webhook 投递（pending 超时记录重投）
     from app.services.webhook import resume_pending_deliveries
     await resume_pending_deliveries()

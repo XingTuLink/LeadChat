@@ -22,6 +22,7 @@ class DocumentListResponse(BaseModel):
 class SearchResult(BaseModel):
     content: str
     doc_id: str | None = None
+    chunk_index: int | None = None
     filename: str = ""
     score: float | None = None
 

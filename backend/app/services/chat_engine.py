@@ -233,6 +233,27 @@ async def emit_turn_events(prepared: dict) -> None:
     except Exception as e:  # noqa: BLE001  事件推送失败不得影响对话主链路
         logger.warning("Webhook 事件触发失败: %s", e)
 
+    # 消息通知（v0.7.2）：助手级邮件 / 企微 / 钉钉，只订阅首条消息与数据收齐
+    try:
+        from app.services import notifier
+
+        if prepared.get("first_message"):
+            await notifier.emit_event(
+                assistant, "conversation.first_message", conv.id,
+                {"visitor_id": prepared.get("visitor_id"),
+                 "message": prepared.get("user_message")},
+            )
+        collection = prepared.get("collection") or {}
+        if collection.get("stage") == "captured":
+            await notifier.emit_event(
+                assistant, "data.collected", conv.id,
+                {"data_type": collection.get("data_type"),
+                 "collected_data_id": collection.get("collected_data_id"),
+                 "payload": collection.get("draft") or {}},
+            )
+    except Exception as e:  # noqa: BLE001  通知失败不得影响对话主链路
+        logger.warning("消息通知触发失败: %s", e)
+
 
 def _result_payload(prepared: dict, reply: str) -> dict:
     """组装对话接口统一响应（流式 done 事件与非流式响应共用）"""

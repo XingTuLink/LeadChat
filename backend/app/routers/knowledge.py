@@ -12,7 +12,7 @@ from app.models.assistant import Assistant
 from app.models.knowledge import KnowledgeDocument
 from app.routers.auth import verify_admin
 from app.schemas.knowledge import DocumentListResponse, DocumentOut, SearchResponse
-from app.services import rag
+from app.services import keyword_index, rag
 from app.services.document import SUPPORTED_TYPES, parse_file, save_upload
 from app.utils.text_splitter import split_text
 
@@ -79,6 +79,12 @@ async def upload_document(
         path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"向量索引失败：{e}")
 
+    # 关键词索引（BM25）与向量索引并行维护；失败不阻塞入库，启动时会自动补建
+    try:
+        await keyword_index.index_document(str(doc.id), chunks, filename=filename)
+    except Exception as e:
+        logger.warning("关键词索引失败（文档仍可入库，启动时自动补建）: %s", e)
+
     await db.commit()
     await db.refresh(doc)
     return doc
@@ -103,6 +109,10 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db)):
         await rag.delete_documents(str(document_id))
     except Exception as e:
         logger.warning("清理向量失败（继续删除记录）: %s", e)
+    try:
+        await keyword_index.delete_document(str(document_id))
+    except Exception as e:
+        logger.warning("清理关键词索引失败（继续删除记录）: %s", e)
     if doc.file_path:
         from pathlib import Path
 
@@ -117,6 +127,6 @@ async def search_knowledge(
     query: str = Query(min_length=1),
     top_k: int = Query(default=3, ge=1, le=20),
 ):
-    """知识库语义检索（调试用）"""
+    """知识库混合检索（向量 + BM25，RRF 融合；调试用）"""
     results = await rag.search(query, top_k=top_k)
     return {"results": results}

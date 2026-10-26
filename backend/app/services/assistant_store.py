@@ -43,6 +43,24 @@ WEBHOOK_EVENTS = (
 WEBHOOK_URL_MAX_LEN = 500
 DEFAULT_WEBHOOK_CONFIG: dict[str, Any] = {"enabled": False, "url": "", "events": []}
 
+# 消息通知（v0.7.2）：助手级，在「首条访客消息 / 数据收齐」时通过邮件、企业微信、钉钉推送。
+# 只支持这两类事件，避免每条消息都打扰；events 为空数组表示订阅全部（两项）。
+NOTIFICATION_EVENTS = (
+    "conversation.first_message",  # 访客在本对话发出第一条消息
+    "data.collected",              # 结构化业务数据收齐落库
+)
+NOTIFICATION_URL_MAX_LEN = 500
+NOTIFICATION_SECRET_MAX_LEN = 200
+NOTIFICATION_EMAIL_MAX = 10
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DEFAULT_NOTIFICATION_CONFIG: dict[str, Any] = {
+    "enabled": False,
+    "events": [],
+    "email": {"enabled": False, "to": []},
+    "wecom": {"enabled": False, "webhook_url": ""},
+    "dingtalk": {"enabled": False, "webhook_url": "", "secret": ""},
+}
+
 # 助手独立模型（v0.6.4）：{"model_id": "..."}，留空继承全局激活模型
 DEFAULT_MODEL_CONFIG: dict[str, Any] = {}
 
@@ -250,6 +268,82 @@ def get_webhook_config(assistant: Assistant | None) -> dict:
     return _loads(assistant.webhook_config if assistant else None, DEFAULT_WEBHOOK_CONFIG)
 
 
+def _normalize_email_list(raw: Any) -> list[str]:
+    """清洗收件人：邮箱格式校验、去重、数量上限"""
+    out: list[str] = []
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for item in raw:
+        addr = str(item or "").strip()[:254]
+        if not addr or not EMAIL_PATTERN.match(addr) or addr in out:
+            continue
+        out.append(addr)
+        if len(out) >= NOTIFICATION_EMAIL_MAX:
+            break
+    return out
+
+
+def normalize_notification_config(config: Any) -> dict:
+    """清洗助手 notification_config。
+
+    - 事件只保留首条消息 / 数据收齐，空数组表示两项都订阅；
+    - 邮件收件人做格式校验，无有效收件人时该渠道自动关闭；
+    - 企微 / 钉钉机器人地址必须是 http(s)，无效时该渠道自动关闭；
+    - 总开关关闭或没有任何可用渠道时返回关闭态（不落库）。
+    """
+    data = config if isinstance(config, dict) else {}
+    enabled = bool(data.get("enabled"))
+
+    raw_events = data.get("events")
+    events: list[str] = []
+    if isinstance(raw_events, (list, tuple)):
+        for ev in raw_events:
+            name = str(ev or "").strip()
+            if name in NOTIFICATION_EVENTS and name not in events:
+                events.append(name)
+
+    raw_email = data.get("email") if isinstance(data.get("email"), dict) else {}
+    recipients = _normalize_email_list(raw_email.get("to"))
+    email = {"enabled": bool(raw_email.get("enabled")) and bool(recipients), "to": recipients}
+
+    raw_wecom = data.get("wecom") if isinstance(data.get("wecom"), dict) else {}
+    wecom_url = str(raw_wecom.get("webhook_url") or "").strip()[:NOTIFICATION_URL_MAX_LEN]
+    wecom_ok = re.match(r"^https?://[^\s]+$", wecom_url) is not None
+    wecom = {"enabled": bool(raw_wecom.get("enabled")) and wecom_ok, "webhook_url": wecom_url}
+
+    raw_dingtalk = data.get("dingtalk") if isinstance(data.get("dingtalk"), dict) else {}
+    ding_url = str(raw_dingtalk.get("webhook_url") or "").strip()[:NOTIFICATION_URL_MAX_LEN]
+    ding_ok = re.match(r"^https?://[^\s]+$", ding_url) is not None
+    dingtalk = {
+        "enabled": bool(raw_dingtalk.get("enabled")) and ding_ok,
+        "webhook_url": ding_url,
+        "secret": str(raw_dingtalk.get("secret") or "").strip()[:NOTIFICATION_SECRET_MAX_LEN],
+    }
+
+    if not enabled or not (email["enabled"] or wecom["enabled"] or dingtalk["enabled"]):
+        return {
+            "enabled": False,
+            "events": [],
+            "email": {"enabled": False, "to": []},
+            "wecom": {"enabled": False, "webhook_url": ""},
+            "dingtalk": {"enabled": False, "webhook_url": "", "secret": ""},
+        }
+    return {
+        "enabled": True,
+        "events": events,
+        "email": email,
+        "wecom": wecom,
+        "dingtalk": dingtalk,
+    }
+
+
+def get_notification_config(assistant: Assistant | None) -> dict:
+    """读取助手通知配置（缺省为关闭）"""
+    return _loads(
+        assistant.notification_config if assistant else None, DEFAULT_NOTIFICATION_CONFIG
+    )
+
+
 def normalize_model_config(config: Any) -> dict:
     """清洗助手模型配置：只保留合法 model_id，空/非法一律回退继承全局。"""
     data = config if isinstance(config, dict) else {}
@@ -394,6 +488,9 @@ async def assistant_to_dict(session: AsyncSession, assistant: Assistant) -> dict
         "collect_config": _loads(assistant.collect_config, DEFAULT_COLLECT_CONFIG),
         "ui_config": _loads(assistant.ui_config, {}),
         "webhook_config": _loads(assistant.webhook_config, DEFAULT_WEBHOOK_CONFIG),
+        "notification_config": _loads(
+            assistant.notification_config, DEFAULT_NOTIFICATION_CONFIG
+        ),
         "business_fields": fields,
         "is_default": bool(assistant.is_default),
         "status": assistant.status,
@@ -507,6 +604,7 @@ async def create_assistant(session: AsyncSession, data: dict) -> Assistant:
     context_cfg = data.get("context_config") or template["context"]
     ui_cfg = sanitize_ui_config(data.get("ui_config") or template.get("ui"))
     webhook_cfg = normalize_webhook_config(data.get("webhook_config"))
+    notification_cfg = normalize_notification_config(data.get("notification_config"))
     fields = data.get("business_fields")
     if fields is None:
         fields = template["fields"]
@@ -523,6 +621,9 @@ async def create_assistant(session: AsyncSession, data: dict) -> Assistant:
         collect_config=_dumps(collect),
         ui_config=_dumps(ui_cfg) if ui_cfg else None,
         webhook_config=_dumps(webhook_cfg) if webhook_cfg.get("enabled") else None,
+        notification_config=(
+            _dumps(notification_cfg) if notification_cfg.get("enabled") else None
+        ),
         is_default=False,
         status="active",
     )
@@ -562,6 +663,11 @@ async def update_assistant(session: AsyncSession, assistant_id: str, data: dict)
     if "webhook_config" in data:
         webhook_cfg = normalize_webhook_config(data["webhook_config"])
         assistant.webhook_config = _dumps(webhook_cfg) if webhook_cfg.get("enabled") else None
+    if "notification_config" in data:
+        notification_cfg = normalize_notification_config(data["notification_config"])
+        assistant.notification_config = (
+            _dumps(notification_cfg) if notification_cfg.get("enabled") else None
+        )
     if "status" in data and data["status"] in ("active", "disabled"):
         assistant.status = data["status"]
     if "business_fields" in data:

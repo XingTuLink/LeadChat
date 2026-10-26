@@ -1,13 +1,26 @@
-"""RAG 检索服务：ChromaDB 向量存储与语义检索"""
+"""RAG 检索服务：ChromaDB 向量检索 + BM25 关键词检索，RRF 混合排序
+
+向量检索负责语义召回，关键词检索（SQLite FTS5）负责专有名词、型号、精确词召回；
+两路结果按 RRF（Reciprocal Rank Fusion）融合，无需额外服务、离线可用。
+"""
 import asyncio
+import logging
 import threading
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 
 from app.config import settings
+from app.services import keyword_index
+
+logger = logging.getLogger("leadchat.rag")
 
 COLLECTION_NAME = "knowledge_base"
+
+# RRF 融合常数（score = Σ 1/(k + rank)），k 取经典默认值 60
+RRF_K = 60
+# 单路召回的候选数下限：先多召回再融合，避免只取 top_k 时漏掉另一路的互补结果
+MIN_CANDIDATES = 10
 
 _client = None
 _collection = None
@@ -60,21 +73,15 @@ async def add_documents(
     await asyncio.to_thread(_add)
 
 
-async def search(
-    query: str, top_k: int | None = None, doc_ids: list[str] | None = None
+async def _vector_search(
+    query: str, top_k: int, doc_ids: list[str] | None
 ) -> list[dict]:
-    """语义检索，返回最相关的片段列表。
-
-    doc_ids 为 None 时检索全部文档；传入列表时只检索这些文档（助手级知识库范围）。
-    空列表表示该助手没有任何可用文档，直接返回空结果。
-    """
-    if doc_ids is not None and not doc_ids:
-        return []
+    """ChromaDB 向量语义检索（单路召回）"""
     collection = await asyncio.to_thread(_get_collection)
     total = collection.count()
     if total == 0:
         return []
-    n = min(top_k or settings.rag_top_k, total)
+    n = min(top_k, total)
     kwargs: dict = {}
     if doc_ids is not None:
         kwargs["where"] = {"doc_id": {"$in": list(doc_ids)}}
@@ -85,16 +92,88 @@ async def search(
     docs = result.get("documents", [[]])[0]
     metas = result.get("metadatas", [[]])[0]
     dists = result.get("distances", [[]])[0]
-    for doc, meta, dist in zip(docs, metas, dists):
+    for i, (doc, meta, dist) in enumerate(zip(docs, metas, dists)):
         out.append(
             {
                 "content": doc,
                 "doc_id": meta.get("doc_id"),
+                "chunk_index": meta.get("chunk_index", i),
                 "filename": meta.get("filename", ""),
                 "score": round(1 - dist, 4) if dist is not None else None,
             }
         )
     return out
+
+
+def _item_key(item: dict) -> str:
+    """片段唯一标识：doc_id + chunk_index；缺失时退化为内容指纹"""
+    doc_id, chunk_index = item.get("doc_id"), item.get("chunk_index")
+    if doc_id is not None and chunk_index is not None:
+        return f"{doc_id}:{chunk_index}"
+    return f"content:{item.get('content', '')}"
+
+
+def _rrf_fuse(
+    vector_results: list[dict], keyword_results: list[dict], limit: int
+) -> list[dict]:
+    """RRF 融合两路排序结果，按片段去重后取前 limit 条。
+
+    分数归一化到 0~1：两路都命中且排名第一的片段得 1.0，单路命中的上限为 0.5，
+    便于沿用原有「score 越大越相关」的展示语义。
+    """
+    rankings = [r for r in (vector_results, keyword_results) if r]
+    if not rankings:
+        return []
+    fused: dict[str, dict] = {}
+    scores: dict[str, float] = {}
+    best_rank: dict[str, int] = {}
+    for ranking in rankings:
+        for rank, item in enumerate(ranking, start=1):
+            key = _item_key(item)
+            # 两路命中同一片段时保留先出现的一路内容（向量在前），只累加融合分
+            fused.setdefault(key, dict(item))
+            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank)
+            best_rank[key] = min(best_rank.get(key, rank), rank)
+
+    max_score = 2.0 / (RRF_K + 1.0)  # 两路各自排名第一时的融合分上限
+    out: list[dict] = []
+    for key in sorted(fused, key=lambda k: (-scores[k], best_rank[k]))[:limit]:
+        item = fused[key]
+        item.pop("score", None)  # 单路原始分不可比，统一改用 RRF 融合分
+        item["score"] = round(min(scores[key] / max_score, 1.0), 4)
+        out.append(item)
+    return out
+
+
+async def search(
+    query: str, top_k: int | None = None, doc_ids: list[str] | None = None
+) -> list[dict]:
+    """混合检索（向量 + BM25，RRF 融合），返回最相关的片段列表。
+
+    doc_ids 为 None 时检索全部文档；传入列表时只检索这些文档（助手级知识库范围）。
+    空列表表示该助手没有任何可用文档，直接返回空结果。
+    关键词路失败时自动退化为纯向量检索；向量路失败时保留关键词结果。
+    """
+    if doc_ids is not None and not doc_ids:
+        return []
+    limit = top_k or settings.rag_top_k
+    candidates = max(limit * 2, MIN_CANDIDATES)
+    vector_results, keyword_results = await asyncio.gather(
+        _vector_search(query, candidates, doc_ids),
+        keyword_index.search(query, top_k=candidates, doc_ids=doc_ids),
+        return_exceptions=True,
+    )
+
+    vector_error = None
+    if isinstance(vector_results, BaseException):
+        vector_error, vector_results = vector_results, []
+    if isinstance(keyword_results, BaseException):
+        # 关键词索引是增强能力，失败不应影响原有向量检索
+        logger.warning("关键词检索失败，本次仅使用向量结果: %s", keyword_results)
+        keyword_results = []
+    if vector_error is not None and not keyword_results:
+        raise vector_error
+    return _rrf_fuse(vector_results, keyword_results, limit)
 
 
 async def delete_documents(doc_id: str) -> None:

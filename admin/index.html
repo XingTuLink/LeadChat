@@ -941,6 +941,48 @@ html, body { margin: 0; padding: 0; }
           </div>
         </div>
       </a-form-item>
+      <a-form-item label="消息通知">
+        <div style="width:100%;display:flex;flex-direction:column;gap:10px">
+          <div class="color-row">
+            <a-switch v-model:checked="assistantForm.notify.enabled"/>
+            <span class="muted">首条访客消息 / 数据收齐时，通过邮件、企业微信、钉钉通知团队（异步发送，失败自动重试）</span>
+          </div>
+          <template v-if="assistantForm.notify.enabled">
+            <div>
+              <a-checkbox-group v-model:value="assistantForm.notify.events"
+                                :options="notifyEventOptions"/>
+              <div class="muted" style="margin-top:4px">一个都不勾 = 两项事件都通知</div>
+            </div>
+            <div class="color-row">
+              <a-switch v-model:checked="assistantForm.notify.email.enabled" size="small"/>
+              <span style="width:72px">邮件</span>
+              <a-select v-model:value="assistantForm.notify.email.to" mode="tags"
+                        :open="false" style="flex:1;min-width:260px;max-width:520px"
+                        placeholder="收件邮箱，回车添加（最多 10 个）"></a-select>
+            </div>
+            <div class="muted" v-if="assistantForm.notify.email.enabled">
+              邮件发件账号为全局配置（.env：SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / SMTP_FROM），未配置时邮件渠道自动跳过
+            </div>
+            <div class="color-row">
+              <a-switch v-model:checked="assistantForm.notify.wecom.enabled" size="small"/>
+              <span style="width:72px">企业微信</span>
+              <a-input v-model:value="assistantForm.notify.wecom.webhook_url"
+                       style="flex:1;min-width:260px;max-width:520px"
+                       placeholder="群机器人 Webhook 地址（https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...）"></a-input>
+            </div>
+            <div class="color-row">
+              <a-switch v-model:checked="assistantForm.notify.dingtalk.enabled" size="small"/>
+              <span style="width:72px">钉钉</span>
+              <a-input v-model:value="assistantForm.notify.dingtalk.webhook_url"
+                       style="flex:1;min-width:260px;max-width:520px"
+                       placeholder="群机器人 Webhook 地址（https://oapi.dingtalk.com/robot/send?access_token=...）"></a-input>
+            </div>
+            <a-input v-model:value="assistantForm.notify.dingtalk.secret"
+                     style="max-width:520px"
+                     placeholder="钉钉加签 Secret（可选；机器人安全设置选择「加签」时填写）"></a-input>
+          </template>
+        </div>
+      </a-form-item>
       <a-form-item label="挂件外观（留空继承系统设置）">
         <div style="width:100%;display:flex;flex-direction:column;gap:10px">
           <a-input v-model:value="assistantForm.ui.title" style="max-width:360px"
@@ -1267,13 +1309,23 @@ const app = Vue.createApp({
         collect_mode: "ask", collect_data_type: "custom",
         fields: [], contextKeys: "",
         ui: { title: "", welcome_message: "", suggested_questions_text: "", theme: "", position: "", icon: "" },
-        webhook: { enabled: false, url: "", events: [] }
+        webhook: { enabled: false, url: "", events: [] },
+        notify: {
+          enabled: false, events: [],
+          email: { enabled: false, to: [] },
+          wecom: { enabled: false, webhook_url: "" },
+          dingtalk: { enabled: false, webhook_url: "", secret: "" }
+        }
       },
       webhookEventOptions: [
         { label: "新对话创建", value: "conversation.created" },
         { label: "首条访客消息", value: "conversation.first_message" },
         { label: "数据收齐落库", value: "data.collected" },
         { label: "对话结束", value: "conversation.closed" }
+      ],
+      notifyEventOptions: [
+        { label: "首条访客消息", value: "conversation.first_message" },
+        { label: "数据收齐落库", value: "data.collected" }
       ],
       fieldTypeOptions: [
         { label: "单行文本", value: "string" },
@@ -1794,7 +1846,13 @@ const app = Vue.createApp({
           popup_message: "", auto_popup_delay: null,
           theme: "", position: "", icon: ""
         },
-        webhook: { enabled: false, url: "", events: [] }
+        webhook: { enabled: false, url: "", events: [] },
+        notify: {
+          enabled: false, events: [],
+          email: { enabled: false, to: [] },
+          wecom: { enabled: false, webhook_url: "" },
+          dingtalk: { enabled: false, webhook_url: "", secret: "" }
+        }
       };
     },
     fieldRow(f) {
@@ -1849,6 +1907,7 @@ const app = Vue.createApp({
         const x = data.context_config || {};
         const u = data.ui_config || {};
         const w = data.webhook_config || {};
+        const n = data.notification_config || {};
         const m = data.model_config || {};
         const k = data.knowledge_config || {};
         this.assistantEditing = data.id;
@@ -1878,6 +1937,23 @@ const app = Vue.createApp({
             enabled: !!w.enabled,
             url: w.url || "",
             events: Array.isArray(w.events) ? w.events : []
+          },
+          notify: {
+            enabled: !!n.enabled,
+            events: Array.isArray(n.events) ? n.events : [],
+            email: {
+              enabled: !!(n.email && n.email.enabled),
+              to: (n.email && Array.isArray(n.email.to)) ? n.email.to : []
+            },
+            wecom: {
+              enabled: !!(n.wecom && n.wecom.enabled),
+              webhook_url: (n.wecom && n.wecom.webhook_url) || ""
+            },
+            dingtalk: {
+              enabled: !!(n.dingtalk && n.dingtalk.enabled),
+              webhook_url: (n.dingtalk && n.dingtalk.webhook_url) || "",
+              secret: (n.dingtalk && n.dingtalk.secret) || ""
+            }
           }
         };
         this.assistantDrawer = true;
@@ -1938,6 +2014,43 @@ const app = Vue.createApp({
         url: whUrl,
         events: (f.webhook.events || []).filter(Boolean)
       };
+      // 消息通知：至少启用一个渠道；启用时前端先校验，后端还会做一次规范化
+      const nt = f.notify || {};
+      const notifyEmailTo = (nt.email && Array.isArray(nt.email.to) ? nt.email.to : [])
+        .map(x => String(x || "").trim()).filter(Boolean).slice(0, 10);
+      const emailEnabled = !!(nt.email && nt.email.enabled);
+      const wecomEnabled = !!(nt.wecom && nt.wecom.enabled);
+      const dingEnabled = !!(nt.dingtalk && nt.dingtalk.enabled);
+      const notifyConfig = {
+        enabled: !!nt.enabled,
+        events: (nt.events || []).filter(Boolean),
+        email: { enabled: emailEnabled, to: notifyEmailTo },
+        wecom: {
+          enabled: wecomEnabled,
+          webhook_url: ((nt.wecom && nt.wecom.webhook_url) || "").trim()
+        },
+        dingtalk: {
+          enabled: dingEnabled,
+          webhook_url: ((nt.dingtalk && nt.dingtalk.webhook_url) || "").trim(),
+          secret: ((nt.dingtalk && nt.dingtalk.secret) || "").trim()
+        }
+      };
+      if (notifyConfig.enabled) {
+        if (emailEnabled && !notifyEmailTo.length) {
+          msg().warning("请填写至少一个通知邮箱，或关闭邮件渠道"); return;
+        }
+        const badEmail = notifyEmailTo.find(a => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
+        if (badEmail) { msg().warning("邮箱格式不正确：" + badEmail); return; }
+        if (wecomEnabled && !/^https?:\/\/\S+$/.test(notifyConfig.wecom.webhook_url)) {
+          msg().warning("请填写以 http:// 或 https:// 开头的企业微信机器人地址，或关闭该渠道"); return;
+        }
+        if (dingEnabled && !/^https?:\/\/\S+$/.test(notifyConfig.dingtalk.webhook_url)) {
+          msg().warning("请填写以 http:// 或 https:// 开头的钉钉机器人地址，或关闭该渠道"); return;
+        }
+        if (!emailEnabled && !wecomEnabled && !dingEnabled) {
+          msg().warning("请至少启用一个通知渠道（邮件 / 企业微信 / 钉钉）"); return;
+        }
+      }
       const payload = {
         name: f.name.trim(),
         description: f.description || "",
@@ -1949,6 +2062,7 @@ const app = Vue.createApp({
         context_config: { allowed_fields: contextKeys, max_keys: 20 },
         ui_config: ui,
         webhook_config: webhookConfig,
+        notification_config: notifyConfig,
         business_fields: fields
       };
       this.assistantSaving = true;

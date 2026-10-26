@@ -52,6 +52,7 @@ class AssistantCreate(BaseModel):
     collect_config: dict[str, Any] | None = None
     ui_config: dict[str, Any] | None = None
     webhook_config: dict[str, Any] | None = None
+    notification_config: dict[str, Any] | None = None
     business_fields: list[BusinessFieldIn] | None = None
 
     @field_validator("scenario")
@@ -81,6 +82,7 @@ class AssistantUpdate(BaseModel):
     collect_config: dict[str, Any] | None = None
     ui_config: dict[str, Any] | None = None
     webhook_config: dict[str, Any] | None = None
+    notification_config: dict[str, Any] | None = None
     status: str | None = None
     business_fields: list[BusinessFieldIn] | None = None
 
@@ -103,6 +105,13 @@ class AssistantOut(BaseModel):
     collect_config: dict = {}
     ui_config: dict = {}
     webhook_config: dict = {"enabled": False, "url": "", "events": []}
+    notification_config: dict = {
+        "enabled": False,
+        "events": [],
+        "email": {"enabled": False, "to": []},
+        "wecom": {"enabled": False, "webhook_url": ""},
+        "dingtalk": {"enabled": False, "webhook_url": "", "secret": ""},
+    }
     business_fields: list[dict] = []
     is_default: bool = False
     status: str = "active"

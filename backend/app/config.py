@@ -45,6 +45,16 @@ class Settings(BaseSettings):
     rag_top_k: int = 3
     history_rounds: int = 10
 
+    # ---- 消息通知（全局 SMTP，助手级配置收件人 / 机器人地址）----
+    # 未配置 SMTP_HOST 时邮件渠道自动跳过，其它渠道不受影响
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""                 # 发件人，留空时使用 smtp_user
+    smtp_tls: bool = True               # 非 SSL 端口默认 STARTTLS（587）
+    smtp_ssl: bool = False              # 465 等隐式 SSL 端口设为 true（与 smtp_tls 互斥）
+
     # ---- 运行时数据目录 ----
     data_dir: str = (BACKEND_DIR / "data").as_posix()
 

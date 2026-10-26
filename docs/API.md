@@ -241,6 +241,20 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
     "url": "https://your-crm.example.com/leadchat/webhook",
     "events": []                    // 订阅事件白名单；空数组=全部事件
   },
+  "notification_config": {          // v0.7.2：消息通知（助手级，可省略）
+    "enabled": true,
+    "events": ["conversation.first_message", "data.collected"],
+    "email": { "enabled": true, "to": ["sales@example.com"] },
+    "wecom": {
+      "enabled": true,
+      "webhook_url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+    },
+    "dingtalk": {
+      "enabled": false,
+      "webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=...",
+      "secret": ""
+    }
+  },
   "business_fields": [
     { "key": "order_id", "label": "订单号", "type": "string", "required": true },
     { "key": "issue_type", "label": "问题类型", "type": "enum",
@@ -384,12 +398,14 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 
 ### GET /api/knowledge/search
 
-语义检索调试。查询参数：`query`（必填）、`top_k`（默认3，1-20）。
+混合检索调试（向量 + BM25 关键词，RRF 融合）。查询参数：`query`（必填）、`top_k`（默认3，1-20）。
 
 ```json
 // 响应 200
-{ "results": [ { "content": "…", "doc_id": "3", "filename": "产品介绍.md", "score": 0.87 } ] }
+{ "results": [ { "content": "…", "doc_id": "3", "chunk_index": 0, "filename": "产品介绍.md", "score": 0.87 } ] }
 ```
+
+> `score` 为两路融合分（0~1）：同一片段被向量与关键词同时命中时得分更高；单路命中最高 0.5。
 
 ---
 

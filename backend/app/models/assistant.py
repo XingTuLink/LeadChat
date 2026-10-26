@@ -45,6 +45,10 @@ class Assistant(Base):
     # 事件推送（v0.6.4）：{"enabled": bool, "url": "https://...", "events": [...]}
     # events 为空数组表示订阅全部事件；签名（secret）在 v0.9 随生产加固一起加
     webhook_config: Mapped[str | None] = mapped_column(Text, default=None)
+    # 消息通知（v0.7.2）：{"enabled", "events", "email": {"to": [...]},
+    #                      "wecom": {"webhook_url"}, "dingtalk": {"webhook_url", "secret"}}
+    # 助手级配置；SMTP 账号走全局环境变量（SMTP_HOST 等）
+    notification_config: Mapped[str | None] = mapped_column(Text, default=None)
 
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / disabled

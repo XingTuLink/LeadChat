@@ -23,6 +23,8 @@ class WidgetConfigResponse(BaseModel):
     widget_icon: str = "chat"
     # 快捷问题：访客打开窗口时可一键提问（按助手配置，未配置为空数组）
     suggested_questions: list[str] = []
+    # 是否向访客展示参考来源（按助手配置，默认展示）
+    show_sources: bool = True
     # 通用业务字段（ASK 模式下仅为字段定义，不触发采集）
     business_fields: list[dict] = []
     footer_enabled: bool = True

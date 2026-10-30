@@ -74,9 +74,18 @@ def _normalize_rows(rows: list[tuple[float, int]]) -> list[tuple[float, int]]:
     return out
 
 
-async def rerank(query: str, items: list[dict], limit: int) -> list[dict]:
+def _mark_rerank(trace: dict | None, status: str) -> None:
+    """记录重排状态，供检索 trace 观测"""
+    if trace is not None:
+        trace["rerank_status"] = status
+
+
+async def rerank(
+    query: str, items: list[dict], limit: int, trace: dict | None = None
+) -> list[dict]:
     """对 RRF 候选重新排序；未启用或失败时返回原顺序前 limit 条。"""
     if limit <= 0 or len(items) <= 1 or not settings.rerank_api_url.strip():
+        _mark_rerank(trace, "skipped")
         return items[:limit]
 
     documents = [item.get("content", "") for item in items]
@@ -84,11 +93,13 @@ async def rerank(query: str, items: list[dict], limit: int) -> list[dict]:
         results = await _request_rerank(query, documents, limit)
     except Exception as e:  # noqa: BLE001  重排是增强能力，失败必须回退
         logger.warning("重排请求失败，回退 RRF 排序: %s", e)
+        _mark_rerank(trace, "fallback")
         return items[:limit]
 
     rows = _ranked_rows(results, len(items))
     if not rows:
         logger.warning("重排返回空结果或格式异常，回退 RRF 排序")
+        _mark_rerank(trace, "fallback")
         return items[:limit]
 
     out: list[dict] = []
@@ -107,4 +118,5 @@ async def rerank(query: str, items: list[dict], limit: int) -> list[dict]:
             out.append(dict(item))
             if len(out) >= limit:
                 break
+    _mark_rerank(trace, "applied")
     return out[:limit]

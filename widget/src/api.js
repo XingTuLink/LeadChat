@@ -35,8 +35,29 @@ function lcChatPayload(conversationId, message, visitorId, assistantId, context)
 }
 
 /**
+ * v0.7.6 Web Context 安全：页面 URL / 来源页去掉 hash，并移除敏感查询参数
+ * （token / password / session / api_key / OAuth code 等），避免凭据随上下文入库。
+ */
+var LC_SENSITIVE_QUERY_RE = /^(access_token|id_token|token|api[_-]?key|password|passwd|pwd|secret|session|sessionid|auth|authorization|code)$/i;
+
+function lcRedactPageUrl(raw) {
+  var value = String(raw || "").split("#")[0];
+  try {
+    var url = new URL(value);
+    var remove = [];
+    url.searchParams.forEach(function (_, key) {
+      if (LC_SENSITIVE_QUERY_RE.test(key)) remove.push(key);
+    });
+    for (var i = 0; i < remove.length; i++) url.searchParams.delete(remove[i]);
+    return url.href.slice(0, 500);
+  } catch (e) {
+    return value.slice(0, 500);
+  }
+}
+
+/**
  * v0.7.5 Web Context 增强：自动采集当前页面基础上下文。
- * 仅包含页面 URL（去掉 hash）、页面标题、来源页，不读取页面正文或用户输入；
+ * 仅包含页面 URL（去掉 hash 与敏感参数）、页面标题、来源页，不读取页面正文或用户输入；
  * 宿主通过 init/setContext 传入的同名键会覆盖自动值，可用 autoContext:false 关闭。
  */
 function lcCollectPageContext() {
@@ -48,7 +69,7 @@ function lcCollectPageContext() {
   }
   try {
     if (typeof location !== "undefined" && location.href) {
-      put("page_url", String(location.href).split("#")[0]);
+      put("page_url", lcRedactPageUrl(location.href));
     }
   } catch (e) { /* 某些沙箱环境访问 location 可能抛错 */ }
   try {
@@ -56,7 +77,7 @@ function lcCollectPageContext() {
   } catch (e) { /* ignore */ }
   try {
     if (typeof document !== "undefined" && document.referrer) {
-      put("page_referrer", String(document.referrer).split("#")[0]);
+      put("page_referrer", lcRedactPageUrl(document.referrer));
     }
   } catch (e) { /* ignore */ }
   return ctx;

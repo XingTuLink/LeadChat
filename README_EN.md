@@ -37,7 +37,7 @@ Wiring AI into an existing web system usually means building a chat UI, conversa
 - **Configurable AI assistants**: general Q&A, customer support, internal Copilot, requirement intake and sales-lead capture are separate Assistants, each with its own instructions, collection fields, context whitelist, look & feel and embed snippet;
 - **RAG knowledge base**: upload documents and the AI answers from real materials with cited sources; documents can be shared globally or assigned to a specific assistant, so each assistant retrieves only what it should see;
 - **Business data interaction (Business Data)**: depending on the scenario, an Assistant can understand and persist structured business information from the conversation — names, phone numbers, order IDs, issue types, budgets, etc. Field types and required rules are yours to define; the LLM extracts values naturally, asks for missing ones, and stores complete records silently. No forms needed;
-- **Host business context (Web Context)**: the widget automatically includes the current page URL, title and referrer, while hosts can pass record IDs, plans and other flat context; runtime merge/clear supports SPA route changes; server-side whitelisting and type sanitization keep the prompt-injection surface small;
+- **Host business context (Web Context)**: the widget automatically includes the current page URL, title and referrer (with token-like query parameters stripped), while hosts can pass record IDs, plans and other flat context; runtime merge/clear supports SPA route changes; server-side whitelisting, sensitive-key blocking, URL redaction, length budgets and untrusted-data framing constrain the prompt-injection surface, and context is cleared when the conversation ends;
 - **Two interaction modes**: ASK (pure Q&A, the default) and COLLECT (structured data capture per configuration).
 
 ## Features
@@ -47,15 +47,15 @@ Wiring AI into an existing web system usually means building a chat UI, conversa
 - **Configurable AI assistants** — five built-in scenario templates (general Q&A / support / internal Copilot / requirement intake / sales leads, with sales listed last as just one scenario). One backend can mount different assistants on different pages or systems, each with independent instructions, fields, context whitelist and look & feel; the default General Assistant has no capture fields
 - **Business Fields** — six field types (string / text / number / enum / phone / email) with custom required rules; the LLM extracts values every turn with quality gates (phone length, email format, placeholder/negation filtering) and does not fabricate information, following up naturally for missing values
 - **Unified Collected Data store** — lead / ticket / requirement / appointment / custom types all go into one `collected_data` table
-- **Web Context injection** — the widget automatically sends `page_url` / `page_title` / `page_referrer`, and hosts can add business context via `LeadChat.init({ context })` or `setContext/updateContext` at runtime; whitelisted keys are injected as a business-context block with friendly labels; only flat scalar values are accepted (nested/oversized values rejected); set `autoContext: false` to opt out of automatic page capture
-- **Conversation lifecycle** — auto-close after idle timeout (configurable), manual close, automatic unbinding of collected data on deletion
+- **Web Context injection** — the widget automatically sends `page_url` / `page_title` / `page_referrer` (sensitive query parameters stripped), and hosts can add business context via `LeadChat.init({ context })` or `setContext/updateContext` at runtime; whitelisted keys are injected as a business-context block with friendly labels; only flat scalar values are accepted (sensitive keys blocked, oversized values rejected, URLs redacted, 4000-char budget), and context is cleared when the conversation closes; set `autoContext: false` to opt out of automatic page capture
+- **Conversation lifecycle** — auto-close after idle timeout (configurable), manual close, automatic unbinding of collected data on deletion, context cleanup on close
 - **Webhook events** — per-assistant JSON POST for conversation created / first message / data captured / conversation closed; selectable subscriptions, exponential-backoff retries, full delivery logging; every envelope carries a unique ID for idempotent de-duplication
 
 ### Chat & Knowledge
 
 - **Streaming chat (SSE)** — replies render token by token; the widget automatically falls back to plain requests when a proxy blocks SSE, and the non-streaming API stays available
 - **Markdown rendering** — headings, bold text, lists, quotes, tables and inline/fenced code in AI replies are formatted in both the widget and the admin conversation viewer (HTML is escaped first — injection-safe)
-- **RAG knowledge base** — PDF / DOCX / TXT / MD supported, with automatic parsing, chunking and vectorization (ChromaDB); answers come with cited sources. A built-in local embedding model means zero configuration and zero extra API cost. Documents can be shared globally or assigned to an assistant, and each assistant chooses "shared + own" or "own only" as its knowledge scope (v0.6.4)
+- **RAG knowledge base** — PDF / DOCX / TXT / MD supported, with automatic parsing, chunking and vectorization (ChromaDB); answers come with cited sources. A built-in local embedding model means zero configuration and zero extra API cost. Documents can be shared globally or assigned to an assistant, and each assistant chooses "shared + own" or "own only" as its knowledge scope (v0.6.4). Retrieval uses hybrid vector + BM25 recall fused by RRF, optional HTTP reranking with automatic fallback (v0.7.3), and metadata filters for file type, filename, ownership and upload date (v0.7.4); citation numbers align with prompt `[n]`, snippets and relevance are expandable in the widget, and the debug endpoint returns a retrieval trace (v0.7.7); source visibility is a per-assistant switch — when off the widget hides sources, the prompt no longer asks for citation markers, and admin conversation records keep them (v0.7.8)
 - **Proactive engagement** — welcome message plus a timed auto-popup greeting bubble (copy and delay both configurable)
 
 ### Widget
@@ -441,8 +441,9 @@ LeadChat focuses on the Web AI Interaction Layer. It is not meant to become an A
 - [x] Metadata-filtered retrieval (v0.7.4: file type / filename substring / assistant ownership / shared-only / upload date range)
 - [x] Per-assistant knowledge bases (v0.6.4: single collection + metadata filtering, "shared + own" / "own only")
 - [x] Web Context enhancements (v0.7.5: automatic page URL/title/referrer, host overrides, updateContext/clearContext/getPageContext, friendly labels)
-- [ ] Context lifecycle and security policies
-- [ ] Retrieval trace and citation improvements
+- [x] Context lifecycle and security policies (v0.7.6: sensitive-key blocking, key/value cleaning, URL token redaction, 4000-char budget, untrusted-data framing, cleanup on conversation close)
+- [x] Retrieval trace and citation improvements (v0.7.7: numbered sources aligned with prompt citations, expandable snippets and relevance in the widget, admin citation display, retrieval trace)
+- [x] Source visibility switch (v0.7.8: per-assistant control over whether visitors see sources; when off the prompt stops requesting citation markers while admin records keep them)
 
 ### v0.8 — Actions & MCP
 

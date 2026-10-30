@@ -198,11 +198,52 @@
 }
 .lc-msg-sources {
   max-width: 82%;
-  margin-top: 4px;
+  margin-top: 6px;
   font-size: 11px;
   color: var(--lc-text-light);
 }
 .lc-msg--user .lc-msg-sources { margin-left: auto; text-align: right; }
+.lc-src-title {
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  color: var(--lc-text-light);
+  opacity: 0.85;
+}
+.lc-src-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.lc-src-chip {
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--lc-border);
+  border-radius: 999px;
+  background: var(--lc-bg);
+  color: var(--lc-text-light);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.45;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-src-chip:hover,
+.lc-src-chip:focus-visible {
+  border-color: var(--lc-primary);
+  color: var(--lc-primary);
+  outline: none;
+}
+.lc-src-detail {
+  margin-top: 5px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--lc-primary);
+  border-radius: 0 4px 4px 0;
+  background: rgba(79, 70, 229, 0.06);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--lc-text-light);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 /* AI 回复 Markdown 排版 */
 .lc-msg-inner.lc-md { white-space: normal; font-size: 13.5px; }

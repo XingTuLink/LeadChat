@@ -128,6 +128,9 @@ async def test_rag_search_applies_rerank(monkeypatch):
     monkeypatch.setattr(keyword_index, "search", fake_keyword)
     monkeypatch.setattr(reranker, "_request_rerank", fake_request)
 
-    out = await rag.search("问题", top_k=2)
+    trace: dict = {}
+    out = await rag.search("问题", top_k=2, trace=trace)
     assert [x["doc_id"] for x in out] == ["c", "a"]
     assert [x["score"] for x in out] == [0.95, 0.6]
+    assert trace["strategy"] == "hybrid+rerank"
+    assert trace["rerank_status"] == "applied"

@@ -150,5 +150,7 @@ async def search_knowledge(
         created_from=created_from,
         created_to=created_to,
     )
-    results = await rag.search(query, top_k=top_k, doc_ids=doc_ids)
-    return {"results": results}
+    trace: dict = {}
+    results = await rag.search(query, top_k=top_k, doc_ids=doc_ids, trace=trace)
+    results = [dict(item, citation=i + 1) for i, item in enumerate(results)]
+    return {"results": results, "retrieval": trace}

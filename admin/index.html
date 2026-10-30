@@ -821,7 +821,7 @@ html, body { margin: 0; padding: 0; }
           <div v-if="m.role === 'user'" class="chat-bubble">{{ m.content }}</div>
           <!-- AI 回复经安全 Markdown 渲染器（先转义后格式化） -->
           <div v-else class="chat-bubble md-body" v-html="renderMd(m.content)"></div>
-          <div v-if="m.sources && m.sources.length" class="chat-src">引用：{{ sourceNames(m.sources) }}</div>
+          <div v-if="m.sources && m.sources.length" class="chat-src" :title="sourceSnippets(m.sources)">参考：{{ sourceNames(m.sources) }}</div>
         </div>
       </div>
       <div v-if="!convMessages.length" class="muted">无消息</div>
@@ -914,6 +914,10 @@ html, body { margin: 0; padding: 0; }
             <div class="muted" style="margin-top:4px">
               访客打开窗口时可一键提问，点击即作为该问题发送；只在全新对话里出现，发出第一条消息后自动收起
             </div>
+          </div>
+          <div class="color-row">
+            <a-switch v-model:checked="assistantForm.ui.show_sources"/>
+            <span class="muted">向访客展示参考来源（关闭后挂件不显示来源编号与片段，后台对话记录仍保留）</span>
           </div>
           <div class="color-row">
             <a-input-number v-model:value="assistantForm.ui.auto_popup_delay" :min="0" :max="600"
@@ -1029,7 +1033,7 @@ html, body { margin: 0; padding: 0; }
           <a-form-item label="业务上下文白名单">
             <a-input v-model:value="assistantForm.contextKeys" style="max-width:520px"
                      placeholder="page, order_id, product_id（留空 = 不限制键名）"></a-input>
-            <div class="muted">嵌入方通过 LeadChat.init 的 context 参数传入宿主上下文；仅白名单键名会进入 Prompt。挂件默认自动附带 page_url / page_title / page_referrer，若填写了白名单，需要把这些键也加入白名单才会生效</div>
+            <div class="muted">嵌入方通过 LeadChat.init 的 context 参数传入宿主上下文；仅白名单键名会进入 Prompt，密码 / Token / Session 等敏感键会被强制忽略，整段上下文上限 4000 字符。挂件默认自动附带 page_url / page_title / page_referrer（URL 会移除敏感查询参数），若填写了白名单，需要把这些键也加入白名单才会生效</div>
           </a-form-item>
         </div>
       </div>
@@ -1843,6 +1847,7 @@ const app = Vue.createApp({
         fields: [], contextKeys: "",
         ui: {
           title: "", welcome_message: "", suggested_questions_text: "",
+          show_sources: true,
           popup_message: "", auto_popup_delay: null,
           theme: "", position: "", icon: ""
         },
@@ -1928,6 +1933,7 @@ const app = Vue.createApp({
             title: u.title || "",
             welcome_message: u.welcome_message || "",
             suggested_questions_text: (u.suggested_questions || []).join("\n"),
+            show_sources: u.show_sources !== false,
             popup_message: u.popup_message || "",
             auto_popup_delay: (u.auto_popup_delay === undefined || u.auto_popup_delay === null || u.auto_popup_delay === "")
                                ? null : Number(u.auto_popup_delay),
@@ -2000,6 +2006,8 @@ const app = Vue.createApp({
         if (q && questions.indexOf(q) === -1 && questions.length < 6) questions.push(q);
       });
       if (questions.length) ui.suggested_questions = questions;
+      // 参考来源：仅在关闭时写入，默认展示（保持继承链干净）
+      if (f.ui.show_sources === false) ui.show_sources = false;
       const collectConfig = { mode: f.collect_mode, data_type: f.collect_data_type };
       const guide = (f.collect_guide || "").trim();
       if (guide) collectConfig.guide_message = guide;
@@ -2256,10 +2264,21 @@ const app = Vue.createApp({
       if (!t) return "—";
       return String(t).replace("T", " ").slice(0, 16);
     },
+    sourceLabel(s, index) {
+      const no = s.citation || index + 1;
+      const name = s.filename || "知识库";
+      const score = typeof s.score === "number" && isFinite(s.score)
+        ? " · " + Math.round(s.score * 100) + "%" : "";
+      return "[" + no + "] " + name + score;
+    },
     sourceNames(sources) {
-      const names = [];
-      (sources || []).forEach(s => { if (s.filename && names.indexOf(s.filename) === -1) names.push(s.filename); });
-      return names.join("、") || "—";
+      return (sources || []).map((s, i) => this.sourceLabel(s, i)).join("、") || "—";
+    },
+    sourceSnippets(sources) {
+      return (sources || []).slice(0, 8).map((s, i) => {
+        const content = String(s.content || "").slice(0, 240);
+        return this.sourceLabel(s, i) + "\n" + content;
+      }).join("\n\n");
     },
     renderMd(content) { return lcRenderMarkdown(content); }
   }

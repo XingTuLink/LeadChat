@@ -43,8 +43,12 @@ async def get_or_create_conversation(
     return conv, True
 
 
-def build_system_prompt(cfg: dict, sources: list[dict]) -> str:
-    """构建系统提示词：基础模板 + RAG 参考资料"""
+def build_system_prompt(cfg: dict, sources: list[dict], show_sources: bool = True) -> str:
+    """构建系统提示词：基础模板 + RAG 参考资料
+
+    show_sources=False（助手关闭参考来源展示）时，资料仍参与回答，
+    但不编号、不要求标注引用，避免回复里出现访客看不到来源的悬空编号。
+    """
     prompt = cfg.get("system_prompt") or ""
     replacements = {
         "company_name": cfg.get("company_name") or "我们",
@@ -55,14 +59,27 @@ def build_system_prompt(cfg: dict, sources: list[dict]) -> str:
         prompt = prompt.replace("{" + key + "}", value)
 
     if sources:
-        ref_lines = "\n\n".join(
-            f"[{i + 1}] (来源: {s.get('filename') or '知识库'})\n{s.get('content', '')}"
-            for i, s in enumerate(sources)
-        )
-        prompt += (
-            "\n\n【参考资料】\n" + ref_lines
-            + "\n\n请优先依据以上资料回答；资料与问题无关时不要强行引用。"
-        )
+        if show_sources:
+            ref_lines = "\n\n".join(
+                f"[{i + 1}] (来源: {s.get('filename') or '知识库'})\n{s.get('content', '')}"
+                for i, s in enumerate(sources)
+            )
+            prompt += (
+                "\n\n【参考资料】\n" + ref_lines
+                + "\n\n请优先依据以上资料回答；资料与问题无关时不要强行引用。"
+                + "\n引用规则：若回答使用了某条参考资料，请在对应句子末尾用 [1]、[2] 标注来源编号；"
+                "未使用的资料不要标注。"
+            )
+        else:
+            ref_lines = "\n\n".join(
+                f"(来源: {s.get('filename') or '知识库'})\n{s.get('content', '')}"
+                for s in sources
+            )
+            prompt += (
+                "\n\n【参考资料】\n" + ref_lines
+                + "\n\n请优先依据以上资料回答；资料与问题无关时不要强行引用。"
+                + "\n回答中不要标注 [数字] 引用编号，也不要向用户提及资料来源或文件名。"
+            )
     else:
         prompt += "\n\n【参考资料】（本次未检索到相关内容，请谨慎回答，不确定的信息要诚实告知。）"
     return prompt
@@ -135,8 +152,8 @@ async def _prepare_turn(
     )
     if safe_context:
         conv.context_json = json.dumps(safe_context, ensure_ascii=False)
-    elif context:
-        # 宿主显式传了但全被过滤，也覆盖旧值，避免残留过期上下文
+    elif context is not None:
+        # 宿主显式传了空对象或全被过滤，覆盖旧值，避免残留过期上下文
         conv.context_json = None
 
     # 1. 读取历史（最近 N 轮）
@@ -158,12 +175,16 @@ async def _prepare_turn(
     session.add(Message(conversation_id=conv.id, role="user", content=message))
 
     # 3. RAG 检索：按助手知识库范围过滤（全局共享 + 本助手专属 / 仅本助手专属）
+    retrieval_trace: dict = {}
     try:
         doc_ids = await _allowed_doc_ids(session, assistant)
-        sources = await rag.search(message, doc_ids=doc_ids)
+        sources = await rag.search(message, doc_ids=doc_ids, trace=retrieval_trace)
+        # 引用编号与 Prompt 中的 [n] 对齐，并随消息落库，历史回看时编号稳定
+        sources = [dict(s, citation=i + 1) for i, s in enumerate(sources)]
     except Exception as e:
         logger.warning("RAG 检索失败: %s", e)
         sources = []
+        retrieval_trace = {"strategy": "error", "returned": 0}
 
     # 4. 对话式业务数据采集（ASK 模式直接跳过）
     collection = await data_collector.run_collection(
@@ -171,7 +192,9 @@ async def _prepare_turn(
     )
 
     # 5. 调用 LLM 生成回复：Instructions + Business Context + RAG + 采集指令 + History
-    system_prompt = build_system_prompt(cfg, sources)
+    # 参考来源可见性由助手配置决定：关闭时资料仍注入，但 Prompt 不要求标注引用
+    show_sources = assistant_store.get_show_sources(assistant)
+    system_prompt = build_system_prompt(cfg, sources, show_sources=show_sources)
     system_prompt = context_service.inject_context(system_prompt, safe_context)
     system_prompt += data_collector.build_collection_instruction(collection, cfg)
     llm_messages = (
@@ -183,6 +206,8 @@ async def _prepare_turn(
         "conv": conv,
         "assistant": assistant,
         "sources": sources,
+        "show_sources": show_sources,
+        "retrieval": retrieval_trace,
         "collection": collection,
         "llm_messages": llm_messages,
         "model_cfg": model_cfg,
@@ -261,11 +286,15 @@ def _result_payload(prepared: dict, reply: str) -> dict:
         prepared["conv"], prepared["assistant"], prepared["sources"], prepared["collection"]
     )
     captured = collection.get("stage") == "captured"
+    # 助手关闭参考来源展示时不把 sources 返回给访客；落库记录（后台查看）仍完整保留
+    visible_sources = sources if prepared.get("show_sources", True) else []
     return {
         "conversation_id": conv.id,
         "assistant_id": assistant.id,
         "reply": reply,
-        "sources": sources,
+        "sources": visible_sources,
+        # 本次检索链路统计（策略、命中数、耗时、降级原因），便于宿主调试
+        "retrieval": prepared.get("retrieval") or None,
         # 通用采集结果（data_type 可为 lead/ticket/requirement/appointment/custom）
         "data_captured": captured,
         "data_type": collection.get("data_type") if captured else None,
@@ -293,6 +322,7 @@ async def process_message(
                 "assistant_id": "default",
                 "reply": "抱歉，AI 助手尚未配置完成，请稍后再试。",
                 "sources": [],
+                "retrieval": None,
                 "data_captured": False,
                 "data_type": None,
             }

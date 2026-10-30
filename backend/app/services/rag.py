@@ -2,10 +2,13 @@
 
 向量检索负责语义召回，关键词检索（SQLite FTS5）负责专有名词、型号、精确词召回；
 两路结果按 RRF（Reciprocal Rank Fusion）融合，无需额外服务、离线可用。
+调用方可传 trace dict 获取链路统计（策略、单路命中数、融合数、耗时、降级原因），
+用于调试接口与日志观测，不影响返回结构。
 """
 import asyncio
 import logging
 import threading
+import time
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
@@ -145,17 +148,32 @@ def _rrf_fuse(
     return out
 
 
+def _update_trace(trace: dict | None, **values) -> None:
+    """写入检索链路统计（trace 为空时静默跳过）"""
+    if trace is not None:
+        trace.update(values)
+
+
 async def search(
-    query: str, top_k: int | None = None, doc_ids: list[str] | None = None
+    query: str,
+    top_k: int | None = None,
+    doc_ids: list[str] | None = None,
+    trace: dict | None = None,
 ) -> list[dict]:
     """混合检索（向量 + BM25，RRF 融合），返回最相关的片段列表。
 
     doc_ids 为 None 时检索全部文档；传入列表时只检索这些文档（助手级知识库范围）。
     空列表表示该助手没有任何可用文档，直接返回空结果。
     关键词路失败时自动退化为纯向量检索；向量路失败时保留关键词结果。
+    trace 传入 dict 时写入本次链路统计，便于调试与观测。
     """
+    started = time.perf_counter()
     if doc_ids is not None and not doc_ids:
+        _update_trace(trace, strategy="none", reason="empty_scope", returned=0,
+                      vector_hits=0, keyword_hits=0, fused_hits=0,
+                      elapsed_ms=round((time.perf_counter() - started) * 1000, 2))
         return []
+
     limit = top_k or settings.rag_top_k
     candidates = max(limit * 2, MIN_CANDIDATES)
     vector_results, keyword_results = await asyncio.gather(
@@ -164,20 +182,51 @@ async def search(
         return_exceptions=True,
     )
 
+    fallback = None
     vector_error = None
     if isinstance(vector_results, BaseException):
         vector_error, vector_results = vector_results, []
+        fallback = "vector_error"
     if isinstance(keyword_results, BaseException):
         # 关键词索引是增强能力，失败不应影响原有向量检索
         logger.warning("关键词检索失败，本次仅使用向量结果: %s", keyword_results)
         keyword_results = []
+        fallback = "keyword_error"
     if vector_error is not None and not keyword_results:
+        _update_trace(trace, strategy="error", reason="vector_error", returned=0,
+                      elapsed_ms=round((time.perf_counter() - started) * 1000, 2))
         raise vector_error
+
     # 先按候选集融合；启用重排时再对候选重新排序，未启用则直接取 top_k
     fused = _rrf_fuse(vector_results, keyword_results, candidates)
+    reranked = False
     if fused and settings.rerank_api_url.strip():
-        return await reranker.rerank(query, fused, limit)
-    return fused[:limit]
+        results = await reranker.rerank(query, fused, limit, trace=trace)
+        reranked = (trace or {}).get("rerank_status") == "applied"
+    else:
+        results = fused[:limit]
+
+    if fallback == "vector_error":
+        strategy = "keyword"
+    elif fallback == "keyword_error":
+        strategy = "vector"
+    else:
+        strategy = "hybrid+rerank" if reranked else "hybrid"
+    _update_trace(
+        trace,
+        strategy=strategy,
+        reason=fallback,
+        doc_count=len(doc_ids) if doc_ids is not None else None,
+        top_k=limit,
+        vector_hits=len(vector_results),
+        keyword_hits=len(keyword_results),
+        fused_hits=len(fused),
+        returned=len(results),
+        rerank=settings.rerank_api_url.strip() != "",
+        rerank_status=(trace or {}).get("rerank_status") if trace is not None else None,
+        elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+    )
+    return results
 
 
 async def delete_documents(doc_id: str) -> None:

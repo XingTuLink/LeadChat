@@ -93,7 +93,7 @@ async def test_search_api_passes_metadata_filters(client, admin_headers, db, mon
     docs = await _seed_documents(db)
     captured: list[list[str] | None] = []
 
-    async def fake_search(query, top_k=None, doc_ids=None):
+    async def fake_search(query, top_k=None, doc_ids=None, trace=None):
         captured.append(doc_ids)
         return []
 

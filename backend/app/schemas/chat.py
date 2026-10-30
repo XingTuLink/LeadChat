@@ -42,6 +42,8 @@ class ChatMessageResponse(BaseModel):
     conversation_id: str | None = None
     reply: str
     sources: list[dict] = []
+    # 检索链路统计（strategy / vector_hits / keyword_hits / returned / elapsed_ms 等）
+    retrieval: dict | None = None
     assistant_id: str = "default"
     # 通用业务数据采集结果（data_type: lead/ticket/requirement/appointment/custom）
     data_captured: bool = False

@@ -70,6 +70,8 @@ async def get_widget_config(
     payload["suggested_questions"] = assistant_store.normalize_suggested_questions(
         ui_cfg.get(assistant_store.SUGGESTED_QUESTIONS_KEY)
     )
+    # 参考来源可见性：助手关闭后挂件不展示来源（默认展示）
+    payload["show_sources"] = assistant_store.get_show_sources(assistant_row)
 
     resp = WidgetConfigResponse(**payload)
     resp.footer_enabled = settings.branding_footer_enabled

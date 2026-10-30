@@ -55,8 +55,13 @@ X-Admin-Token: <token>
   "conversation_id": "a1b2c3…",
   "reply": "已为您记录售后信息，工程师会尽快联系…",
   "sources": [
-    { "content": "售后政策…", "doc_id": "3", "filename": "售后手册.md", "score": 0.87 }
+    { "content": "售后政策…", "doc_id": "3", "chunk_index": 0,
+      "filename": "售后手册.md", "score": 0.87, "citation": 1 }
   ],
+  "retrieval": {
+    "strategy": "hybrid", "vector_hits": 3, "keyword_hits": 2,
+    "fused_hits": 4, "returned": 1, "rerank": false, "elapsed_ms": 12.4
+  },
   "assistant_id": "support",
   "data_captured": true,
   "data_type": "ticket"
@@ -64,6 +69,10 @@ X-Admin-Token: <token>
 ```
 
 说明：
+
+- `sources[].citation` 与系统 Prompt 中的 `[n]` 编号一一对应，回复中的引用标注可直接映射到来源；挂件和管理端会显示编号、文件名、相关度，并可展开片段。
+- 助手在 `ui_config` 中设置 `show_sources: false` 时（v0.7.8），访客侧响应 `sources` 恒为空数组，Prompt 不再要求引用标注；后台对话记录仍保留完整来源。
+- `retrieval` 为本次检索链路统计：`strategy`（hybrid / hybrid+rerank / vector / keyword / error）、两路命中数、融合数、返回数、是否启用重排、耗时与降级原因；宿主可据此调试检索效果。
 
 - `assistant_id` 缺省、不存在或被停用时，服务端回退默认助手（`default`）。
 - `context` 仅接受 ≤20 个键的扁平对象，键 ≤50 字符、值为字符串/数字/布尔（单值 ≤500 字符），嵌套对象/数组会被拒绝；服务端再按助手的上下文白名单过滤后注入 Prompt。
@@ -114,6 +123,8 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 { "conversation_id": "a1b2c3…", "assistant_id": "support" }
 ```
 
+`context` 会经过服务端清洗：仅保留扁平标量、按助手白名单过滤、拒绝敏感键（密码 / Token / Session 等）、移除页面 URL 的 hash 与敏感查询参数；上下文总长度上限 4000 字符。手动关闭或闲置自动关闭对话时，已保存的上下文会被清空。
+
 ### GET /api/chat/conversations
 
 对话列表（管理端）。查询参数：`page`（默认1）、`page_size`（默认20，最大100）、`status`（`active`/`closed`，可选）。
@@ -135,6 +146,8 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 ### GET /api/chat/conversations/{id}/messages
 
 对话消息列表（公开，供挂件恢复历史）。
+
+助手关闭「展示参考来源」（`ui_config.show_sources=false`）时，不带 `X-Admin-Token` 的访客请求拿到的 `sources` 为 `null`；携带管理端令牌的请求仍返回完整引用。
 
 ```json
 // 响应 200
@@ -220,6 +233,7 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
 
 - `model_config: { "model_id": "xxx" }`：助手固定使用「模型管理」中的某个模型；`{}` 表示继承全局激活模型。指定的模型不存在或被删除时运行时自动回退全局激活模型。
 - `knowledge_config: { "scope": "inherit" | "only" }`：`inherit`（默认）检索「全局共享文档 + 本助手专属文档」，`only` 仅检索本助手专属文档。文档归属在知识库上传时通过 `assistant_id` 指定，未指定即全局共享。
+- `ui_config.show_sources`（v0.7.8）：是否向访客展示参考来源，默认 `true`；显式传 `false` 才会落库，恢复展示时传 `true` 即清除该键。`/api/widget/config` 同样下发 `show_sources`，挂件据此决定是否渲染来源。
 
 ### POST /api/assistants
 
@@ -419,8 +433,20 @@ GET /api/knowledge/search?query=退款&file_type=pdf&created_from=2026-01-01
 
 ```json
 // 响应 200
-{ "results": [ { "content": "…", "doc_id": "3", "chunk_index": 0, "filename": "产品介绍.md", "score": 0.87 } ] }
+{
+  "results": [
+    { "content": "…", "doc_id": "3", "chunk_index": 0,
+      "filename": "产品介绍.md", "score": 0.87, "citation": 1 }
+  ],
+  "retrieval": {
+    "strategy": "hybrid", "vector_hits": 3, "keyword_hits": 2,
+    "fused_hits": 4, "returned": 1, "rerank": false,
+    "rerank_status": null, "elapsed_ms": 12.4
+  }
+}
 ```
+
+`retrieval.strategy` 取值：`hybrid`（向量 + 关键词融合）、`hybrid+rerank`（融合后重排）、`vector`（关键词路降级）、`keyword`（向量路降级）、`none`（助手无可用文档）、`error`（检索不可用）。`rerank_status` 为 `applied` / `fallback` / `skipped` / `disabled`；`reason` 为空表示正常，否则为 `keyword_error` / `vector_error` / `empty_scope` 等降级原因。
 
 > 未启用重排时，`score` 为两路 RRF 融合分（0~1）：同一片段被向量与关键词同时命中时得分更高；单路命中最高 0.5。启用重排后，`score` 为 Rerank 模型的相关性分（非 0~1 区间会做 min-max 归一），排序以重排结果为准。
 

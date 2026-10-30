@@ -25,7 +25,11 @@ class SearchResult(BaseModel):
     chunk_index: int | None = None
     filename: str = ""
     score: float | None = None
+    # 与 Prompt 对齐的引用编号（1 起）
+    citation: int | None = None
 
 
 class SearchResponse(BaseModel):
     results: list[SearchResult]
+    # 检索链路统计（strategy / vector_hits / keyword_hits / returned / elapsed_ms 等）
+    retrieval: dict | None = None

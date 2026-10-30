@@ -33,6 +33,9 @@ SUGGESTED_QUESTIONS_KEY = "suggested_questions"
 SUGGESTED_QUESTIONS_MAX = 6
 SUGGESTED_QUESTION_MAX_LEN = 60
 
+# 参考来源可见性：默认向访客展示；关闭后挂件不展示来源，后台对话记录仍保留
+SHOW_SOURCES_KEY = "show_sources"
+
 # Webhook 事件推送（v0.6.4）：按助手配置，events 为空数组表示订阅全部事件
 WEBHOOK_EVENTS = (
     "conversation.created",        # 新对话创建（显式创建或首条消息隐式创建）
@@ -233,8 +236,24 @@ def normalize_suggested_questions(value: Any) -> list[str]:
     return result
 
 
+def _as_bool(value: Any, default: bool = True) -> bool:
+    """宽松布尔解析：兼容前端 switch 的 true/false、"true"/"false"、1/0"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off"):
+            return False
+    return default
+
+
 def sanitize_ui_config(config: dict | None) -> dict:
-    """清洗助手 ui_config：快捷问题规范化为字符串数组，空则移除该键（保持继承链干净）"""
+    """清洗助手 ui_config：快捷问题规范化为字符串数组，空则移除该键（保持继承链干净）；
+    参考来源开关仅在关闭时落库（默认展示）。"""
     data = dict(config) if isinstance(config, dict) else {}
     if SUGGESTED_QUESTIONS_KEY in data:
         questions = normalize_suggested_questions(data.get(SUGGESTED_QUESTIONS_KEY))
@@ -242,6 +261,11 @@ def sanitize_ui_config(config: dict | None) -> dict:
             data[SUGGESTED_QUESTIONS_KEY] = questions
         else:
             data.pop(SUGGESTED_QUESTIONS_KEY, None)
+    if SHOW_SOURCES_KEY in data:
+        if _as_bool(data.get(SHOW_SOURCES_KEY)):
+            data.pop(SHOW_SOURCES_KEY, None)
+        else:
+            data[SHOW_SOURCES_KEY] = False
     return data
 
 
@@ -521,6 +545,11 @@ def get_ui_config(assistant: Assistant | None) -> dict:
     if assistant is None:
         return {}
     return _loads(assistant.ui_config, {})
+
+
+def get_show_sources(assistant: Assistant | None) -> bool:
+    """是否向访客展示参考来源（默认展示；只有显式关闭才隐藏）"""
+    return _as_bool(get_ui_config(assistant).get(SHOW_SOURCES_KEY), True)
 
 
 async def runtime_config(session: AsyncSession, assistant: Assistant, global_cfg: dict) -> dict:

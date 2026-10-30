@@ -99,6 +99,8 @@ function initWidget(opts, remote) {
   if (isNaN(popupDelay) || popupDelay < 0) popupDelay = 0;
   var icon = opts.icon || (remote && remote.widget_icon) || "chat";
   var footerEnabled = !(remote && remote.footer_enabled === false);
+  // 参考来源可见性：助手配置关闭时不渲染来源（后端同时不会下发 sources）
+  var showSources = !(remote && remote.show_sources === false);
   // 快捷问题：页面端 init/data 覆盖优先，其次助手配置，未配置则不展示
   var questions = lcNormalizeQuestions(
     opts.questions && opts.questions.length ? opts.questions : (remote && remote.suggested_questions)
@@ -193,23 +195,57 @@ function initWidget(opts, remote) {
     ui.messages.scrollTop = ui.messages.scrollHeight;
   }
 
-  function sourceNamesOf(sources) {
-    var names = [];
-    for (var i = 0; i < sources.length; i++) {
-      var name = sources[i].filename;
-      if (name && names.indexOf(name) === -1) names.push(name);
-    }
-    return names;
+  function sourceLabel(source, index) {
+    var no = source.citation || index + 1;
+    var name = source.filename || "知识库";
+    var score = typeof source.score === "number" && isFinite(source.score)
+      ? Math.round(source.score * 100) + "%" : "";
+    return "[" + no + "] " + name + (score ? " · " + score : "");
   }
 
   function renderSources(wrap, sources) {
-    if (!sources || !sources.length) return;
-    var names = sourceNamesOf(sources);
-    if (!names.length) return;
-    var src = document.createElement("div");
-    src.className = "lc-msg-sources";
-    src.textContent = "参考来源：" + names.join("、");
-    wrap.appendChild(src);
+    if (!showSources || !sources || !sources.length) return;
+    var box = document.createElement("div");
+    box.className = "lc-msg-sources";
+    var title = document.createElement("div");
+    title.className = "lc-src-title";
+    title.textContent = "参考来源（点击查看片段）";
+    box.appendChild(title);
+
+    var list = document.createElement("div");
+    list.className = "lc-src-list";
+    var detail = document.createElement("div");
+    detail.className = "lc-src-detail";
+    detail.hidden = true;
+
+    // 最多展示 8 条，避免小窗被引用列表挤满；编号与 Prompt 中的 [n] 对齐
+    sources.slice(0, 8).forEach(function (source, index) {
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "lc-src-chip";
+      chip.textContent = sourceLabel(source, index);
+      chip.title = (source.content || "").slice(0, 300);
+      var key = String(source.doc_id || "") + ":" +
+        String(source.chunk_index === undefined || source.chunk_index === null ? index : source.chunk_index);
+      chip.addEventListener("click", function () {
+        if (!detail.hidden && detail.getAttribute("data-key") === key) {
+          detail.hidden = true;
+          return;
+        }
+        var text = source.content || "（无片段内容）";
+        if (typeof source.score === "number" && isFinite(source.score)) {
+          text += "\n\n相关度：" + Math.round(source.score * 100) + "%";
+        }
+        detail.textContent = text;
+        detail.setAttribute("data-key", key);
+        detail.hidden = false;
+        scrollBottom();
+      });
+      list.appendChild(chip);
+    });
+    box.appendChild(list);
+    box.appendChild(detail);
+    wrap.appendChild(box);
   }
 
   function appendMessage(isUser, content, sources) {

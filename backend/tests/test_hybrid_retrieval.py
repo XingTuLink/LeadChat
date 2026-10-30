@@ -85,9 +85,15 @@ async def test_rag_search_fuses_vector_and_keyword(monkeypatch):
     monkeypatch.setattr(rag, "_vector_search", fake_vector)
     monkeypatch.setattr(rag.keyword_index, "search", fake_keyword)
 
-    results = await rag.search("退款", top_k=2)
+    trace: dict = {}
+    results = await rag.search("退款", top_k=2, trace=trace)
     assert {r["doc_id"] for r in results} == {"1", "2"}
     assert all(r["score"] == 0.5 for r in results)
+    # 链路 trace：两路都命中，融合后返回 2 条
+    assert trace["strategy"] == "hybrid"
+    assert trace["vector_hits"] == 1 and trace["keyword_hits"] == 1
+    assert trace["fused_hits"] == 2 and trace["returned"] == 2
+    assert trace["elapsed_ms"] >= 0
 
 
 async def test_rag_search_falls_back_to_vector_when_keyword_fails(monkeypatch):
@@ -103,10 +109,14 @@ async def test_rag_search_falls_back_to_vector_when_keyword_fails(monkeypatch):
     monkeypatch.setattr(rag, "_vector_search", fake_vector)
     monkeypatch.setattr(rag.keyword_index, "search", broken_keyword)
 
-    results = await rag.search("问题", top_k=1)
+    trace: dict = {}
+    results = await rag.search("问题", top_k=1, trace=trace)
     assert len(results) == 1
     assert results[0]["doc_id"] == "1"
     assert results[0]["score"] == 0.5
+    assert trace["strategy"] == "vector"
+    assert trace["reason"] == "keyword_error"
+    assert trace["returned"] == 1
 
 
 async def test_ensure_synced_backfills_existing_documents(db):

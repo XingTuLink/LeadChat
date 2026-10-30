@@ -1,9 +1,10 @@
 """对话接口：挂件公开消息收发 + 管理端对话记录查询"""
+import hmac
 import json
 import uuid
 from datetime import datetime, time, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +15,7 @@ from app.models.assistant import CollectedData
 from app.models.conversation import Conversation
 from app.models.knowledge import KnowledgeDocument
 from app.models.message import Message
-from app.routers.auth import verify_admin
+from app.routers.auth import admin_token, verify_admin
 from app.schemas.chat import (
     ChatMessageRequest,
     ChatMessageResponse,
@@ -55,7 +56,8 @@ async def _auto_close_stale(db: AsyncSession) -> None:
     await db.execute(
         update(Conversation)
         .where(Conversation.status == "active", Conversation.updated_at < deadline)
-        .values(status="closed")
+        # 上下文随对话结束清理，避免页面 URL / 用户信息等长期残留
+        .values(status="closed", context_json=None)
     )
     await db.commit()
     for conv in stale_rows:
@@ -168,8 +170,18 @@ async def list_conversations(
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=MessageListResponse)
-async def get_messages(conversation_id: str, db: AsyncSession = Depends(get_db)):
-    """对话消息列表（挂件恢复历史 + 管理端查看）"""
+async def get_messages(
+    conversation_id: str,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+    db: AsyncSession = Depends(get_db),
+):
+    """对话消息列表（挂件恢复历史 + 管理端查看）
+
+    助手关闭「展示参考来源」时，访客侧（无管理端令牌）不返回 sources，
+    管理端仍可看到完整引用，便于排查回答依据。
+    """
+    from app.services import assistant_store
+
     rows = (
         await db.execute(
             select(Message)
@@ -177,7 +189,21 @@ async def get_messages(conversation_id: str, db: AsyncSession = Depends(get_db))
             .order_by(Message.id.asc())
         )
     ).scalars().all()
-    return {"messages": [MessageOut.model_validate(r) for r in rows]}
+
+    conv = await db.get(Conversation, conversation_id)
+    assistant = await assistant_store.resolve_assistant(
+        db, conv.assistant_id if conv else None
+    )
+    is_admin = bool(x_admin_token) and hmac.compare_digest(x_admin_token, admin_token())
+    hide_sources = not assistant_store.get_show_sources(assistant) and not is_admin
+
+    messages = []
+    for row in rows:
+        item = MessageOut.model_validate(row)
+        if hide_sources:
+            item.sources = None
+        messages.append(item)
+    return {"messages": messages}
 
 
 @router.delete("/conversations/{conversation_id}")
@@ -214,6 +240,8 @@ async def close_conversation(
         raise HTTPException(status_code=404, detail="对话不存在")
     already_closed = conv.status == "closed"
     conv.status = "closed"
+    # 上下文生命周期止于对话结束：清理页面 URL / 用户信息等上下文数据
+    conv.context_json = None
     await db.commit()
     if not already_closed:
         from app.services import assistant_store, webhook

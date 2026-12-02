@@ -258,7 +258,7 @@ async def emit_turn_events(prepared: dict) -> None:
     except Exception as e:  # noqa: BLE001  事件推送失败不得影响对话主链路
         logger.warning("Webhook 事件触发失败: %s", e)
 
-    # 消息通知（v0.7.2）：助手级邮件 / 企微 / 钉钉，只订阅首条消息与数据收齐
+    # 消息通知（v0.7.2）：助手级企微，只订阅首条消息与数据收齐
     try:
         from app.services import notifier
 

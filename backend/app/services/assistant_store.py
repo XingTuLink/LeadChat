@@ -46,22 +46,18 @@ WEBHOOK_EVENTS = (
 WEBHOOK_URL_MAX_LEN = 500
 DEFAULT_WEBHOOK_CONFIG: dict[str, Any] = {"enabled": False, "url": "", "events": []}
 
-# 消息通知（v0.7.2）：助手级，在「首条访客消息 / 数据收齐」时通过邮件、企业微信、钉钉推送。
+# 消息通知（v0.7.2）：助手级，在「首条访客消息 / 数据收齐」时通过企业微信推送。
 # 只支持这两类事件，避免每条消息都打扰；events 为空数组表示订阅全部（两项）。
 NOTIFICATION_EVENTS = (
     "conversation.first_message",  # 访客在本对话发出第一条消息
     "data.collected",              # 结构化业务数据收齐落库
 )
-NOTIFICATION_URL_MAX_LEN = 500
-NOTIFICATION_SECRET_MAX_LEN = 200
-NOTIFICATION_EMAIL_MAX = 10
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+NOTIFICATION_MEMBER_MAX = 50
 DEFAULT_NOTIFICATION_CONFIG: dict[str, Any] = {
     "enabled": False,
     "events": [],
-    "email": {"enabled": False, "to": []},
-    "wecom": {"enabled": False, "webhook_url": ""},
-    "dingtalk": {"enabled": False, "webhook_url": "", "secret": ""},
+    # 企业微信：复用「渠道接入 → 企业微信」自建应用配置，to 为接收成员 UserID（空 = @all）
+    "wecom": {"enabled": False, "to": []},
 }
 
 # 助手独立模型（v0.6.4）：{"model_id": "..."}，留空继承全局激活模型
@@ -295,28 +291,12 @@ def get_webhook_config(assistant: Assistant | None) -> dict:
     return _loads(assistant.webhook_config if assistant else None, DEFAULT_WEBHOOK_CONFIG)
 
 
-def _normalize_email_list(raw: Any) -> list[str]:
-    """清洗收件人：邮箱格式校验、去重、数量上限"""
-    out: list[str] = []
-    if not isinstance(raw, (list, tuple)):
-        return out
-    for item in raw:
-        addr = str(item or "").strip()[:254]
-        if not addr or not EMAIL_PATTERN.match(addr) or addr in out:
-            continue
-        out.append(addr)
-        if len(out) >= NOTIFICATION_EMAIL_MAX:
-            break
-    return out
-
-
 def normalize_notification_config(config: Any) -> dict:
     """清洗助手 notification_config。
 
     - 事件只保留首条消息 / 数据收齐，空数组表示两项都订阅；
-    - 邮件收件人做格式校验，无有效收件人时该渠道自动关闭；
-    - 企微 / 钉钉机器人地址必须是 http(s)，无效时该渠道自动关闭；
-    - 总开关关闭或没有任何可用渠道时返回关闭态（不落库）。
+    - 企微接收成员做去重与长度限制（空列表 = 发给应用可见范围内全部成员）；
+    - 总开关关闭或企业微信未启用时返回关闭态（不落库）。
     """
     data = config if isinstance(config, dict) else {}
     enabled = bool(data.get("enabled"))
@@ -329,38 +309,28 @@ def normalize_notification_config(config: Any) -> dict:
             if name in NOTIFICATION_EVENTS and name not in events:
                 events.append(name)
 
-    raw_email = data.get("email") if isinstance(data.get("email"), dict) else {}
-    recipients = _normalize_email_list(raw_email.get("to"))
-    email = {"enabled": bool(raw_email.get("enabled")) and bool(recipients), "to": recipients}
-
     raw_wecom = data.get("wecom") if isinstance(data.get("wecom"), dict) else {}
-    wecom_url = str(raw_wecom.get("webhook_url") or "").strip()[:NOTIFICATION_URL_MAX_LEN]
-    wecom_ok = re.match(r"^https?://[^\s]+$", wecom_url) is not None
-    wecom = {"enabled": bool(raw_wecom.get("enabled")) and wecom_ok, "webhook_url": wecom_url}
+    members: list[str] = []
+    raw_members = raw_wecom.get("to")
+    if isinstance(raw_members, (list, tuple)):
+        for item in raw_members:
+            user_id = str(item or "").strip()[:64]
+            if user_id and user_id not in members:
+                members.append(user_id)
+            if len(members) >= NOTIFICATION_MEMBER_MAX:
+                break
+    wecom = {"enabled": bool(raw_wecom.get("enabled")), "to": members}
 
-    raw_dingtalk = data.get("dingtalk") if isinstance(data.get("dingtalk"), dict) else {}
-    ding_url = str(raw_dingtalk.get("webhook_url") or "").strip()[:NOTIFICATION_URL_MAX_LEN]
-    ding_ok = re.match(r"^https?://[^\s]+$", ding_url) is not None
-    dingtalk = {
-        "enabled": bool(raw_dingtalk.get("enabled")) and ding_ok,
-        "webhook_url": ding_url,
-        "secret": str(raw_dingtalk.get("secret") or "").strip()[:NOTIFICATION_SECRET_MAX_LEN],
-    }
-
-    if not enabled or not (email["enabled"] or wecom["enabled"] or dingtalk["enabled"]):
+    if not enabled or not wecom["enabled"]:
         return {
             "enabled": False,
             "events": [],
-            "email": {"enabled": False, "to": []},
-            "wecom": {"enabled": False, "webhook_url": ""},
-            "dingtalk": {"enabled": False, "webhook_url": "", "secret": ""},
+            "wecom": {"enabled": False, "to": []},
         }
     return {
         "enabled": True,
         "events": events,
-        "email": email,
         "wecom": wecom,
-        "dingtalk": dingtalk,
     }
 
 

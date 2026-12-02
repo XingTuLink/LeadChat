@@ -108,9 +108,7 @@ class AssistantOut(BaseModel):
     notification_config: dict = {
         "enabled": False,
         "events": [],
-        "email": {"enabled": False, "to": []},
-        "wecom": {"enabled": False, "webhook_url": ""},
-        "dingtalk": {"enabled": False, "webhook_url": "", "secret": ""},
+        "wecom": {"enabled": False, "to": []},
     }
     business_fields: list[dict] = []
     is_default: bool = False

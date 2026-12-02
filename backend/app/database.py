@@ -32,7 +32,7 @@ def _runtime_column_migrations(sync_conn) -> list[str]:
             sync_conn.execute(text("ALTER TABLE assistants ADD COLUMN webhook_config TEXT"))
             applied.append("assistants.webhook_config")
         if "notification_config" not in columns:
-            # 消息通知（v0.7.2）：邮件 / 企业微信 / 钉钉，助手级配置
+            # 消息通知（v0.7.2）：企业微信，助手级配置
             sync_conn.execute(text("ALTER TABLE assistants ADD COLUMN notification_config TEXT"))
             applied.append("assistants.notification_config")
     if "knowledge_documents" in tables:

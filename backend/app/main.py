@@ -13,6 +13,7 @@ from app.database import init_db
 from app.routers import (
     assistants,
     auth,
+    channels,
     chat,
     collected_data,
     config as config_router,
@@ -29,7 +30,7 @@ def _read_version() -> str:
     try:
         return (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
-        return "0.6.4"
+        return "0.7.2"
 
 
 VERSION = _read_version()
@@ -48,8 +49,12 @@ async def lifespan(app: FastAPI):
     # 恢复上次进程中断遗留的 Webhook 投递（pending 超时记录重投）
     from app.services.webhook import resume_pending_deliveries
     await resume_pending_deliveries()
+    # 拉起已启用的 IM 渠道适配器（HTTP 回调型渠道为无状态，长连接渠道在此建连）
+    from app.channels import manager as channel_manager
+    await channel_manager.start_all()
     logger.info("LeadChat v%s 启动完成", VERSION)
     yield
+    await channel_manager.stop_all()
 
 
 app = FastAPI(title="LeadChat", version=VERSION, lifespan=lifespan)
@@ -85,6 +90,8 @@ app.include_router(assistants.router)
 app.include_router(config_router.router)
 app.include_router(models.router)
 app.include_router(webhooks.router)
+app.include_router(channels.router)
+app.include_router(channels.sessions_router)
 
 # 静态资源
 ADMIN_DIR = PROJECT_ROOT / "admin"

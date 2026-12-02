@@ -197,6 +197,16 @@ html, body { margin: 0; padding: 0; }
 .muted { color: var(--lc-text-3); font-size: 12px; }
 .mono { font-family: Consolas, Monaco, "Courier New", monospace; font-size: 12.5px; }
 
+/* ---------- 渠道接入 ---------- */
+.channel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.channel-card { height: 100%; }
+.channel-head { display: flex; align-items: center; justify-content: space-between; }
+.channel-desc { margin: 6px 0 10px; min-height: 34px; }
+.channel-meta { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--lc-text-3); }
+.channel-error { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: #fef2f2; color: #b91c1c; font-size: 12px; word-break: break-all; }
+.channel-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.channel-callback { padding: 8px 10px; border-radius: 6px; background: #f8fafc; border: 1px solid var(--lc-border); word-break: break-all; }
+
 /* antd-vue 4 使用 :where() 低优先级注入样式，会被 reset.css 压掉，此处补回 */
 .ant-card > .ant-card-body { padding: 24px; }
 .ant-table-tbody tr > td { border-bottom: 1px solid #f0f0f0 !important; }
@@ -324,6 +334,10 @@ html, body { margin: 0; padding: 0; }
         <div class="menu-item" :class="{ active: page === 'models' }" @click="switchPage('models')">
           <svg viewBox="0 0 24 24"><path d="M12 2a2 2 0 0 0-2 2v1.3L5 7.5v9l5 2.2V20a2 2 0 0 0 4 0v-1.3l5-2.2v-9l-5-2.2V4a2 2 0 0 0-2-2zm-5 7.7l4-1.8v6.4l-4 1.8V9.7zm10 0v6.4l-4 1.8V7.9l4 1.8z"/></svg>
           模型管理
+        </div>
+        <div class="menu-item" :class="{ active: page === 'channels' }" @click="switchPage('channels')">
+          <svg viewBox="0 0 24 24"><path d="M4 3h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 11h7a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zm11 0h5a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z"/></svg>
+          渠道接入
         </div>
         <div class="menu-item" :class="{ active: page === 'assistants' }" @click="switchPage('assistants')">
           <svg viewBox="0 0 24 24"><path d="M12 2a1.5 1.5 0 0 0-1.5 1.5V5h-4A3.5 3.5 0 0 0 3 8.5v8A3.5 3.5 0 0 0 6.5 20h11a3.5 3.5 0 0 0 3.5-3.5v-8A3.5 3.5 0 0 0 17.5 5h-4V3.5A1.5 1.5 0 0 0 12 2zm-3.5 9a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zm7 0a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zM8 16.2c.6.7 1.7 1.3 4 1.3s3.4-.6 4-1.3l1.1 1c-.9 1-2.5 1.8-5.1 1.8s-4.2-.8-5.1-1.8z"/></svg>
@@ -530,6 +544,129 @@ html, body { margin: 0; padding: 0; }
               <a-checkbox v-model:checked="modelForm.activate_now">保存后立即启用（推荐）</a-checkbox>
             </a-form-item>
           </a-form>
+        </a-modal>
+
+        <!-- 渠道接入 -->
+        <div v-if="page==='channels'">
+          <a-alert type="info" show-icon style="margin-bottom:14px"
+                   message="IM 渠道接入：用户在企业微信提问，系统基于知识库与模型生成回答并原路返回。"
+                   description="渠道只负责收发消息，问答仍由现有助手与模型完成。密钥加密保存在服务端，页面与日志不会出现明文。"></a-alert>
+          <div class="channel-grid">
+            <a-card v-for="ch in channels" :key="ch.channel" size="small" class="channel-card">
+              <div class="channel-head">
+                <div>
+                  <b>{{ ch.label }}</b>
+                  <a-tag v-if="ch.enabled" color="green" style="margin-left:6px">已启用</a-tag>
+                  <a-tag v-else style="margin-left:6px">未启用</a-tag>
+                </div>
+                <a-switch :checked="ch.enabled"
+                          :loading="channelBusy === ch.channel"
+                          @change="v => toggleChannel(ch, v)"/>
+              </div>
+              <div class="muted channel-desc">{{ ch.description }}</div>
+              <div class="channel-meta">
+                <span>绑定助手：{{ channelAssistantName(ch.assistant_id) }}</span>
+                <span>最近消息：{{ fmtTime(ch.last_message_at) }}</span>
+              </div>
+              <div v-if="ch.last_error" class="channel-error">最近错误：{{ ch.last_error }}</div>
+              <div class="channel-actions">
+                <a-button size="small" type="primary" ghost @click="openChannel(ch)">配置</a-button>
+                <a-button size="small" @click="checkChannelHealth(ch)">健康检查</a-button>
+                <a-button size="small" @click="openChannelTest(ch)">测试发送</a-button>
+                <a-button size="small" @click="openChannelLogs(ch)">失败日志</a-button>
+              </div>
+            </a-card>
+          </div>
+
+          <a-card size="small" title="外部会话映射" style="margin-top:16px">
+            <div class="toolbar">
+              <a-button @click="loadImSessions">刷新</a-button>
+              <span class="muted">同一外部会话复用同一个对话；重置后该用户下一条消息会新建对话</span>
+            </div>
+            <a-table :columns="imSessionColumns" :data-source="imSessions" row-key="id"
+                     size="small" :loading="imSessionsLoading" :pagination="false">
+              <template #bodyCell="{ column, record }">
+                <template v-if="column.key === 'channel'">{{ channelLabel(record.channel) }}</template>
+                <template v-else-if="column.key === 'assistant'">{{ channelAssistantName(record.assistant_id) }}</template>
+                <template v-else-if="column.key === 'conversation_id'">
+                  <span class="mono">{{ record.conversation_id }}</span>
+                </template>
+                <template v-else-if="column.key === 'last_active_at'">{{ fmtTime(record.last_active_at) }}</template>
+                <template v-else-if="column.key === 'action'">
+                  <a-popconfirm title="删除该会话映射？该用户下一条消息会新建对话"
+                                ok-text="删除" cancel-text="取消" @confirm="resetImSession(record)">
+                    <a-button type="link" danger size="small" style="padding:0">重置</a-button>
+                  </a-popconfirm>
+                </template>
+              </template>
+              <template #emptyText>还没有外部会话</template>
+            </a-table>
+          </a-card>
+        </div>
+
+        <!-- 渠道配置抽屉 -->
+        <a-drawer v-model:open="channelDrawer"
+                  :title="'渠道配置 · ' + (channelEditing ? channelEditing.label : '')"
+                  width="560">
+          <a-form layout="vertical" v-if="channelEditing">
+            <a-form-item label="绑定助手">
+              <a-select v-model:value="channelForm.assistant_id" :options="channelAssistantOptions"
+                        allow-clear placeholder="默认助手"></a-select>
+              <div class="muted" style="margin-top:4px">该渠道收到的问题由这个助手基于其知识库与模型回答</div>
+            </a-form-item>
+            <a-form-item v-for="f in channelEditing.fields" :key="f.key"
+                         :label="f.label" :required="f.required">
+              <a-input-password v-if="f.secret" v-model:value="channelForm.secrets[f.key]"
+                                :placeholder="f.configured ? '已配置（' + f.masked + '），留空不修改' : (f.placeholder || '请输入')"/>
+              <a-input v-else v-model:value="channelForm.config[f.key]"
+                       :placeholder="f.placeholder || ''"/>
+              <div v-if="f.help" class="muted" style="margin-top:4px">{{ f.help }}</div>
+            </a-form-item>
+            <a-form-item label="平台回调地址">
+              <div class="mono channel-callback">{{ callbackUrl(channelEditing) }}</div>
+              <div class="muted" style="margin-top:4px">
+                把该地址填到平台后台（需公网可访问）。{{ channelEditing.doc_hint }}
+              </div>
+            </a-form-item>
+          </a-form>
+          <template #footer>
+            <a-button @click="channelDrawer = false">取消</a-button>
+            <a-button type="primary" :loading="channelSaving" @click="saveChannel">保存</a-button>
+          </template>
+        </a-drawer>
+
+        <!-- 渠道测试发送 -->
+        <a-modal v-model:open="channelTestModal" title="测试发送" width="480px"
+                 :confirm-loading="channelTestSending" ok-text="发送" cancel-text="取消"
+                 @ok="sendChannelTest">
+          <a-form layout="vertical" style="margin-top:12px">
+            <a-form-item label="接收方 ID" required>
+              <a-input v-model:value="channelTestForm.external_chat_id"
+                       placeholder="企业微信成员 ID"></a-input>
+            </a-form-item>
+            <a-form-item label="消息内容">
+              <a-textarea v-model:value="channelTestForm.text" :rows="3"></a-textarea>
+            </a-form-item>
+          </a-form>
+        </a-modal>
+
+        <!-- 渠道日志 -->
+        <a-modal v-model:open="channelLogsModal"
+                 :title="'渠道日志 · ' + (channelLogsFor ? channelLogsFor.label : '')"
+                 :footer="null" width="760px">
+          <a-table :columns="channelLogColumns" :data-source="channelLogs" row-key="id"
+                   size="small" :loading="channelLogsLoading" :pagination="false">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'created_at'">{{ fmtTime(record.created_at) }}</template>
+              <template v-else-if="column.key === 'direction'">{{ record.direction === 'out' ? '出站' : '入站' }}</template>
+              <template v-else-if="column.key === 'status'">
+                <a-tag :color="record.status === 'failed' ? 'red' : (record.status === 'skipped' ? 'orange' : 'green')">
+                  {{ record.status }}
+                </a-tag>
+              </template>
+            </template>
+            <template #emptyText>暂无记录</template>
+          </a-table>
         </a-modal>
 
         <!-- 对话记录 -->
@@ -949,7 +1086,7 @@ html, body { margin: 0; padding: 0; }
         <div style="width:100%;display:flex;flex-direction:column;gap:10px">
           <div class="color-row">
             <a-switch v-model:checked="assistantForm.notify.enabled"/>
-            <span class="muted">首条访客消息 / 数据收齐时，通过邮件、企业微信、钉钉通知团队（异步发送，失败自动重试）</span>
+            <span class="muted">首条访客消息 / 数据收齐时，通过企业微信通知团队（异步发送，失败自动重试）</span>
           </div>
           <template v-if="assistantForm.notify.enabled">
             <div>
@@ -958,32 +1095,15 @@ html, body { margin: 0; padding: 0; }
               <div class="muted" style="margin-top:4px">一个都不勾 = 两项事件都通知</div>
             </div>
             <div class="color-row">
-              <a-switch v-model:checked="assistantForm.notify.email.enabled" size="small"/>
-              <span style="width:72px">邮件</span>
-              <a-select v-model:value="assistantForm.notify.email.to" mode="tags"
-                        :open="false" style="flex:1;min-width:260px;max-width:520px"
-                        placeholder="收件邮箱，回车添加（最多 10 个）"></a-select>
-            </div>
-            <div class="muted" v-if="assistantForm.notify.email.enabled">
-              邮件发件账号为全局配置（.env：SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / SMTP_FROM），未配置时邮件渠道自动跳过
-            </div>
-            <div class="color-row">
               <a-switch v-model:checked="assistantForm.notify.wecom.enabled" size="small"/>
               <span style="width:72px">企业微信</span>
-              <a-input v-model:value="assistantForm.notify.wecom.webhook_url"
+              <a-input v-model:value="assistantForm.notify.wecom.to"
                        style="flex:1;min-width:260px;max-width:520px"
-                       placeholder="群机器人 Webhook 地址（https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...）"></a-input>
+                       placeholder="接收成员 UserID，逗号分隔（留空 = 应用可见范围内全部成员）"></a-input>
             </div>
-            <div class="color-row">
-              <a-switch v-model:checked="assistantForm.notify.dingtalk.enabled" size="small"/>
-              <span style="width:72px">钉钉</span>
-              <a-input v-model:value="assistantForm.notify.dingtalk.webhook_url"
-                       style="flex:1;min-width:260px;max-width:520px"
-                       placeholder="群机器人 Webhook 地址（https://oapi.dingtalk.com/robot/send?access_token=...）"></a-input>
+            <div class="muted" v-if="assistantForm.notify.wecom.enabled">
+              复用「渠道接入 → 企业微信」的自建应用配置（CorpID / AgentId / Secret），无需再填机器人地址
             </div>
-            <a-input v-model:value="assistantForm.notify.dingtalk.secret"
-                     style="max-width:520px"
-                     placeholder="钉钉加签 Secret（可选；机器人安全设置选择「加签」时填写）"></a-input>
           </template>
         </div>
       </a-form-item>
@@ -1268,6 +1388,28 @@ const app = Vue.createApp({
         provider: "deepseek", model_name: "deepseek-chat",
         api_key: "", api_base: "", activate_now: true
       },
+      // 渠道接入
+      channels: [], channelBusy: "", channelDrawer: false, channelEditing: null,
+      channelSaving: false, channelForm: { assistant_id: "", config: {}, secrets: {} },
+      channelTestModal: false, channelTesting: null, channelTestSending: false,
+      channelTestForm: { external_chat_id: "", text: "你好，这是一条测试消息" },
+      channelLogsModal: false, channelLogs: [], channelLogsLoading: false, channelLogsFor: null,
+      channelLogColumns: [
+        { title: "时间", key: "created_at", width: 150 },
+        { title: "方向", key: "direction", width: 70 },
+        { title: "状态", key: "status", width: 90 },
+        { title: "错误类型", dataIndex: "error_type", key: "error_type", width: 110 },
+        { title: "内容", dataIndex: "message", key: "message" }
+      ],
+      imSessions: [], imSessionsLoading: false,
+      imSessionColumns: [
+        { title: "渠道", key: "channel", width: 110 },
+        { title: "外部会话", dataIndex: "external_chat_id", key: "external_chat_id" },
+        { title: "内部对话", key: "conversation_id", width: 190 },
+        { title: "助手", key: "assistant", width: 120 },
+        { title: "最后活跃", key: "last_active_at", width: 150 },
+        { title: "操作", key: "action", width: 80 }
+      ],
       // 表格列定义
       convColumns: [
         { title: "对话ID", key: "id", width: 110 },
@@ -1316,9 +1458,7 @@ const app = Vue.createApp({
         webhook: { enabled: false, url: "", events: [] },
         notify: {
           enabled: false, events: [],
-          email: { enabled: false, to: [] },
-          wecom: { enabled: false, webhook_url: "" },
-          dingtalk: { enabled: false, webhook_url: "", secret: "" }
+          wecom: { enabled: false, to: "" }
         }
       },
       webhookEventOptions: [
@@ -1413,8 +1553,8 @@ const app = Vue.createApp({
   },
   computed: {
     pageTitle() {
-      const map = { dashboard: "仪表盘", models: "模型管理", assistants: "多助手管理",
-                    conversations: "对话记录", knowledge: "知识库",
+      const map = { dashboard: "仪表盘", models: "模型管理", channels: "渠道接入",
+                    assistants: "多助手管理", conversations: "对话记录", knowledge: "知识库",
                     collected: "采集数据", settings: "系统设置" };
       return map[this.page] || "";
     },
@@ -1490,6 +1630,11 @@ const app = Vue.createApp({
           label: m.name + "（" + m.model_name + "）" + (m.is_active ? " · 全局激活" : ""),
           value: m.id
         }))
+      );
+    },
+    channelAssistantOptions() {
+      return [{ label: "默认助手", value: "" }].concat(
+        this.assistants.map(a => ({ label: a.name + "（" + a.id + "）", value: a.id }))
       );
     },
     uploadAssistantOptions() {
@@ -1583,11 +1728,145 @@ const app = Vue.createApp({
       this.page = p;
       if (p === "dashboard") { this.loadStats(); this.loadModels(); this.loadSettings(); }
       else if (p === "models") this.openModelsPage();
+      else if (p === "channels") { this.loadChannels(); this.loadAssistants(); this.loadImSessions(); }
       else if (p === "assistants") this.loadAssistants();
       else if (p === "conversations") this.loadConversations();
       else if (p === "knowledge") { this.loadDocuments(); this.loadAssistants(); }
       else if (p === "collected") this.loadCollected();
       else if (p === "settings") this.loadSettings();
+    },
+    // ---- 渠道接入 ----
+    errText(e, fallback) {
+      return (e && e.response && e.response.data && e.response.data.detail)
+        ? e.response.data.detail : fallback;
+    },
+    channelLabel(channel) {
+      const ch = this.channels.find(c => c.channel === channel);
+      return ch ? ch.label : channel;
+    },
+    channelAssistantName(id) {
+      if (!id) return "默认助手";
+      const a = this.assistants.find(x => x.id === id);
+      return a ? a.name : id;
+    },
+    callbackUrl(ch) {
+      return location.origin + LC_BASE + ch.webhook_url;
+    },
+    async loadChannels() {
+      try {
+        const { data } = await api.get("/api/channels");
+        this.channels = data.channels;
+      } catch (e) { /* 忽略 */ }
+    },
+    openChannel(ch) {
+      this.channelEditing = ch;
+      const config = {}, secrets = {};
+      (ch.fields || []).forEach(f => {
+        if (f.secret) secrets[f.key] = "";
+        else config[f.key] = f.value || "";
+      });
+      this.channelForm = { assistant_id: ch.assistant_id || "", config, secrets };
+      this.channelDrawer = true;
+    },
+    async saveChannel() {
+      if (!this.channelEditing) return;
+      this.channelSaving = true;
+      try {
+        await api.put("/api/channels/" + this.channelEditing.channel, {
+          assistant_id: this.channelForm.assistant_id || "",
+          config: this.channelForm.config,
+          secrets: this.channelForm.secrets
+        });
+        msg().success("配置已保存");
+        this.channelDrawer = false;
+        await this.loadChannels();
+      } catch (e) {
+        msg().error(this.errText(e, "保存失败"));
+      } finally {
+        this.channelSaving = false;
+      }
+    },
+    async toggleChannel(ch, enabled) {
+      this.channelBusy = ch.channel;
+      try {
+        await api.post("/api/channels/" + ch.channel + (enabled ? "/enable" : "/disable"));
+        msg().success(enabled ? "渠道已启用" : "渠道已停用");
+        await this.loadChannels();
+      } catch (e) {
+        msg().error(this.errText(e, "操作失败"));
+      } finally {
+        this.channelBusy = "";
+      }
+    },
+    async checkChannelHealth(ch) {
+      try {
+        const { data } = await api.get("/api/channels/" + ch.channel + "/health");
+        const labels = { ok: "正常", configured: "配置完整", incomplete: "配置不完整",
+                         unconfigured: "尚未配置", unsupported: "暂未实现" };
+        const text = "健康检查：" + (labels[data.status] || data.status)
+          + (data.detail ? "（" + data.detail + "）" : "");
+        if (data.status === "ok" || data.status === "configured") msg().success(text);
+        else msg().warning(text);
+      } catch (e) {
+        msg().error(this.errText(e, "健康检查失败"));
+      }
+    },
+    openChannelTest(ch) {
+      this.channelTesting = ch;
+      this.channelTestForm = { external_chat_id: "", text: "你好，这是一条测试消息" };
+      this.channelTestModal = true;
+    },
+    async sendChannelTest() {
+      if (!this.channelTesting) return;
+      if (!this.channelTestForm.external_chat_id.trim()) {
+        msg().warning("请填写接收方 ID");
+        return;
+      }
+      this.channelTestSending = true;
+      try {
+        await api.post("/api/channels/" + this.channelTesting.channel + "/test", {
+          external_chat_id: this.channelTestForm.external_chat_id.trim(),
+          text: this.channelTestForm.text
+        });
+        msg().success("测试消息已发送");
+        this.channelTestModal = false;
+      } catch (e) {
+        msg().error(this.errText(e, "发送失败"));
+      } finally {
+        this.channelTestSending = false;
+      }
+    },
+    async openChannelLogs(ch) {
+      this.channelLogsFor = ch;
+      this.channelLogsModal = true;
+      this.channelLogsLoading = true;
+      try {
+        const { data } = await api.get("/api/channels/" + ch.channel + "/logs",
+          { params: { page_size: 50 } });
+        this.channelLogs = data.logs;
+      } catch (e) {
+        this.channelLogs = [];
+      } finally {
+        this.channelLogsLoading = false;
+      }
+    },
+    async loadImSessions() {
+      this.imSessionsLoading = true;
+      try {
+        const { data } = await api.get("/api/im-sessions", { params: { page_size: 50 } });
+        this.imSessions = data.sessions;
+      } catch (e) { /* 忽略 */ } finally {
+        this.imSessionsLoading = false;
+      }
+    },
+    async resetImSession(row) {
+      try {
+        await api.delete("/api/im-sessions/" + row.id);
+        msg().success("会话映射已重置");
+        await this.loadImSessions();
+      } catch (e) {
+        msg().error(this.errText(e, "重置失败"));
+      }
     },
     // ---- 模型管理 ----
     providerMeta(key) {
@@ -1854,9 +2133,7 @@ const app = Vue.createApp({
         webhook: { enabled: false, url: "", events: [] },
         notify: {
           enabled: false, events: [],
-          email: { enabled: false, to: [] },
-          wecom: { enabled: false, webhook_url: "" },
-          dingtalk: { enabled: false, webhook_url: "", secret: "" }
+          wecom: { enabled: false, to: "" }
         }
       };
     },
@@ -1947,18 +2224,9 @@ const app = Vue.createApp({
           notify: {
             enabled: !!n.enabled,
             events: Array.isArray(n.events) ? n.events : [],
-            email: {
-              enabled: !!(n.email && n.email.enabled),
-              to: (n.email && Array.isArray(n.email.to)) ? n.email.to : []
-            },
             wecom: {
               enabled: !!(n.wecom && n.wecom.enabled),
-              webhook_url: (n.wecom && n.wecom.webhook_url) || ""
-            },
-            dingtalk: {
-              enabled: !!(n.dingtalk && n.dingtalk.enabled),
-              webhook_url: (n.dingtalk && n.dingtalk.webhook_url) || "",
-              secret: (n.dingtalk && n.dingtalk.secret) || ""
+              to: (n.wecom && Array.isArray(n.wecom.to)) ? n.wecom.to.join(",") : ""
             }
           }
         };
@@ -2024,40 +2292,18 @@ const app = Vue.createApp({
       };
       // 消息通知：至少启用一个渠道；启用时前端先校验，后端还会做一次规范化
       const nt = f.notify || {};
-      const notifyEmailTo = (nt.email && Array.isArray(nt.email.to) ? nt.email.to : [])
-        .map(x => String(x || "").trim()).filter(Boolean).slice(0, 10);
-      const emailEnabled = !!(nt.email && nt.email.enabled);
       const wecomEnabled = !!(nt.wecom && nt.wecom.enabled);
-      const dingEnabled = !!(nt.dingtalk && nt.dingtalk.enabled);
       const notifyConfig = {
         enabled: !!nt.enabled,
         events: (nt.events || []).filter(Boolean),
-        email: { enabled: emailEnabled, to: notifyEmailTo },
         wecom: {
           enabled: wecomEnabled,
-          webhook_url: ((nt.wecom && nt.wecom.webhook_url) || "").trim()
-        },
-        dingtalk: {
-          enabled: dingEnabled,
-          webhook_url: ((nt.dingtalk && nt.dingtalk.webhook_url) || "").trim(),
-          secret: ((nt.dingtalk && nt.dingtalk.secret) || "").trim()
+          to: String((nt.wecom && nt.wecom.to) || "").split(/[,，\s]+/)
+            .map(x => x.trim()).filter(Boolean).slice(0, 50)
         }
       };
-      if (notifyConfig.enabled) {
-        if (emailEnabled && !notifyEmailTo.length) {
-          msg().warning("请填写至少一个通知邮箱，或关闭邮件渠道"); return;
-        }
-        const badEmail = notifyEmailTo.find(a => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
-        if (badEmail) { msg().warning("邮箱格式不正确：" + badEmail); return; }
-        if (wecomEnabled && !/^https?:\/\/\S+$/.test(notifyConfig.wecom.webhook_url)) {
-          msg().warning("请填写以 http:// 或 https:// 开头的企业微信机器人地址，或关闭该渠道"); return;
-        }
-        if (dingEnabled && !/^https?:\/\/\S+$/.test(notifyConfig.dingtalk.webhook_url)) {
-          msg().warning("请填写以 http:// 或 https:// 开头的钉钉机器人地址，或关闭该渠道"); return;
-        }
-        if (!emailEnabled && !wecomEnabled && !dingEnabled) {
-          msg().warning("请至少启用一个通知渠道（邮件 / 企业微信 / 钉钉）"); return;
-        }
+      if (notifyConfig.enabled && !wecomEnabled) {
+        msg().warning("请启用企业微信通知渠道"); return;
       }
       const payload = {
         name: f.name.trim(),

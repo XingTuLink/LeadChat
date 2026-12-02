@@ -11,3 +11,4 @@ python-docx>=1.1.0
 pydantic>=2.7.0
 pydantic-settings>=2.3.0
 python-dotenv>=1.0.0
+cryptography>=42.0.0     # 渠道密钥 AES-GCM 加密 / 企业微信回调解密

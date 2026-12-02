@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     # ---- 管理后台 ----
     admin_password: str = "admin123"   # 零配置默认密码，正式部署建议通过 ADMIN_PASSWORD 覆盖
 
+    # ---- 渠道密钥加密 ----
+    # IM 渠道密钥用 AES-GCM 加密入库；主密钥由 APP_SECRET 派生。
+    # 留空时自动在数据目录生成并持久化 secret.key（零配置可用），生产环境建议显式配置。
+    app_secret: str = ""
+
     # ---- 数据库 ----
     database_url: str = (
         f"sqlite+aiosqlite:///{(BACKEND_DIR / 'data' / 'db' / 'leadchat.db').as_posix()}"
@@ -51,16 +56,6 @@ class Settings(BaseSettings):
     rerank_api_key: str = ""             # Bearer Token；无鉴权的内网服务可留空
     rerank_model: str = ""               # 模型名，如 BAAI/bge-reranker-v2-m3
     rerank_timeout: int = 10             # 单次重排请求超时（秒）
-
-    # ---- 消息通知（全局 SMTP，助手级配置收件人 / 机器人地址）----
-    # 未配置 SMTP_HOST 时邮件渠道自动跳过，其它渠道不受影响
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: str = ""
-    smtp_from: str = ""                 # 发件人，留空时使用 smtp_user
-    smtp_tls: bool = True               # 非 SSL 端口默认 STARTTLS（587）
-    smtp_ssl: bool = False              # 465 等隐式 SSL 端口设为 true（与 smtp_tls 互斥）
 
     # ---- 运行时数据目录 ----
     data_dir: str = (BACKEND_DIR / "data").as_posix()

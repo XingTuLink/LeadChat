@@ -1,10 +1,10 @@
 ﻿services:
   leadchat:
-    image: leadchat:0.6.4
+    image: leadchat:0.7.2
     build:
       context: .
       args:
-        APP_VERSION: "0.6.4"
+        APP_VERSION: "0.7.2"
     container_name: leadchat
     ports:
       - "11999:11999"

@@ -3,11 +3,11 @@
 **中文** | [English Documentation](README_EN.md)
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="License: AGPL v3"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"/></a>
   <img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python"/>
   <img src="https://img.shields.io/badge/FastAPI-0.110+-green.svg" alt="FastAPI"/>
   <img src="https://img.shields.io/badge/docker-ready-green.svg" alt="Docker"/>
-  <img src="https://img.shields.io/badge/version-0.6.4-orange.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-0.7.2-orange.svg" alt="Version"/>
 </p>
 
 **一行代码嵌入任何 Web 系统，用对话连接用户与业务。**
@@ -75,7 +75,8 @@ LeadChat 是一个开源的 Web AI 助手（Web AI Interaction Layer）：官网
 - **Vue3 + Ant Design Vue 管理后台** — 仪表盘、助手管理、对话记录、知识库、采集数据、系统设置；前端依赖全部本地化，内网/离线可用
 - **嵌入兼容** — 旧 `data-*` 属性与无 assistant_id 的挂件请求继续支持
 - **多模型支持** — OpenAI / DeepSeek / 通义千问 / 智谱 / Ollama 本地模型 / 任意 OpenAI 兼容接口（基于 LiteLLM 统一接入）
-- **消息通知** — 每个助手可将「首条访客消息 / 数据收齐」推送到邮箱、企业微信群机器人、钉钉群机器人；事务提交后异步发送、失败自动重试，不阻塞对话；邮件发件账号全局配置，收件人与机器人地址按助手配置
+- **IM 渠道接入** — 企业微信自建应用接入：回调验签解密、消息去重、外部会话映射、密钥加密存储、独立启停、健康检查与失败日志；用户在企业微信提问，回答原路返回
+- **消息通知** — 每个助手可将「首条访客消息 / 数据收齐」推送到企业微信；复用「渠道接入」的自建应用配置，事务提交后异步发送、失败自动重试，不阻塞对话
 - **Docker 部署** — 数据卷加模型缓存卷持久化，重建容器不丢数据、不重复下载模型
 - **双数据库** — SQLite 零配置开箱，PostgreSQL 通过环境变量切换
 
@@ -195,10 +196,10 @@ docker compose up -d --build
 
 ```html
 <!-- 默认助手：不带助手标识 -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.7.2"></script>
 
 <!-- 指定助手：加 data-assistant 标识即可；后台「多助手」列表每个助手都有可复制的嵌入代码 -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4" data-assistant="support"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.7.2" data-assistant="support"></script>
 ```
 
 每个助手拥有独立的话术、欢迎语、自动弹出、外观与采集规则（未自定义项继承系统设置）。因此**一个 LeadChat 实例可同时服务多个网站/系统**：不同站点嵌不同助手，或多个站点共用同一助手；标识无效或助手停用时自动回退默认助手。
@@ -218,7 +219,7 @@ docker compose up -d --build
     }
   }]);
 </script>
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.7.2"></script>
 <script>
   // 运行时也可更新上下文（如 SPA 路由切换后）
   LeadChat.setContext({ page: "/orders/O-002", order_id: "O-002" });
@@ -421,6 +422,8 @@ LeadChat 专注于 Web AI Interaction Layer，目标不是做 AI 中台或 Agent
 - [x] v0.6.2 挂件交互体验：小窗/全屏双模式、浮动按钮与标题栏可拖拽（位置记忆、自动不出屏）、Esc 收起、Embed API 模式控制
 - [x] v0.6.3 快捷问题：按助手配置常见问题，访客打开窗口一键提问；挂件移动端适配（vw/vh、安全区、软键盘）
 - [x] v0.6.4 对话事件与 Webhook：按助手配置投递对话生命周期事件（含重试与投递记录）；Embed API 客户端事件订阅；助手独立模型与知识库范围配置
+- [x] v0.7.1 企业微信渠道接入与消息通知；混合检索、Rerank、元数据过滤；引用展示与来源开关；上下文安全策略
+- [x] v0.7.2 开源协议调整为 Apache License 2.0
 
 ### v0.6 — Interaction Experience
 
@@ -435,7 +438,8 @@ LeadChat 专注于 Web AI Interaction Layer，目标不是做 AI 中台或 Agent
 ### v0.7 — Retrieval & Context
 
 - [x] BM25 + 向量混合检索（v0.7.1：SQLite FTS5 二元分词关键词索引 + 向量召回，RRF 融合；无需额外服务，离线可用）
-- [x] 消息通知渠道（v0.7.2：邮件 / 企业微信 / 钉钉，助手级；首条消息 + 数据收齐，异步重试）
+- [x] 消息通知渠道（v0.7.2：企业微信，助手级；首条消息 + 数据收齐，异步重试；复用渠道接入的自建应用配置）
+- [x] IM 渠道接入（企业微信自建应用：回调验签解密、消息去重、外部会话映射、密钥加密、启停与失败日志）
 - [x] Reranking（v0.7.3：可选 HTTP Rerank API，兼容硅基流动 / Cohere / Jina；未配置或失败自动回退 RRF）
 - [x] 按元数据过滤检索（v0.7.4：文件类型 / 文件名模糊 / 归属助手 / 全局共享 / 上传日期范围，检索接口可直接过滤）
 - [x] 助手级知识库（v0.6.4：单集合 + 元数据过滤，按「全局 + 专属 / 仅专属」检索）
@@ -474,6 +478,7 @@ v1.0 不做收费和商业版，目标是形成完整、稳定的开源 Web AI �
 ### v1.x — 持续演进
 
 - [ ] 更多 LLM / Embedding 提供方
+- [ ] 更多 IM 渠道：飞书（事件订阅 / 长连接）、钉钉（企业内部应用 + Stream）
 - [ ] 更多知识来源 Connector
 - [ ] 更多 Action / Tool 适配器
 - [ ] Workspace 资源隔离
@@ -502,6 +507,6 @@ LeadChat 不计划成为：
 
 ## License
 
-本项目基于 [GNU Affero General Public License v3.0（AGPL-3.0）](LICENSE) 开源，© 西安栈上月明软件科技有限公司。
+本项目基于 [Apache License 2.0](LICENSE) 开源，© 西安栈上月明软件科技有限公司。
 
-请注意 AGPL 的关键约束：如果你修改了本项目并通过网络向用户提供服务（包括 SaaS / 托管形式），必须以相同协议向网络使用者公开修改后的完整源代码。不受 AGPL 条款约束的商业授权可联系作者洽谈。
+你可以自由使用、修改和分发本项目，包括商业用途；分发时需保留版权声明与许可声明。软件按「现状」提供，不附带任何明示或暗示的担保。

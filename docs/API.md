@@ -258,15 +258,9 @@ data: {"conversation_id":"a1b2c3…","assistant_id":"default","reply":"您好，
   "notification_config": {          // v0.7.2：消息通知（助手级，可省略）
     "enabled": true,
     "events": ["conversation.first_message", "data.collected"],
-    "email": { "enabled": true, "to": ["sales@example.com"] },
-    "wecom": {
+    "wecom": {                       // 复用「渠道接入 → 企业微信」的自建应用配置
       "enabled": true,
-      "webhook_url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
-    },
-    "dingtalk": {
-      "enabled": false,
-      "webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=...",
-      "secret": ""
+      "to": ["zhangsan", "lisi"]     // 接收成员 UserID；空数组 = 应用可见范围全员
     }
   },
   "business_fields": [
@@ -514,12 +508,56 @@ GET /api/knowledge/search?query=退款&file_type=pdf&created_from=2026-01-01
 
 ---
 
+## IM 渠道
+
+用户从企业微信发消息 → 适配器验签解密 → 统一消息模型 → 外会话映射到内部对话 → 现有问答 → 原渠道回复。
+渠道密钥服务端加密保存，接口只返回是否已配置与掩码。
+
+管理端接口需 `X-Admin-Token`；平台回调入口公开，靠平台签名鉴权。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/channels` | 渠道列表与配置字段（密钥仅 `configured` / `masked`） |
+| GET | `/api/channels/{channel}` | 单渠道详情 |
+| PUT | `/api/channels/{channel}` | 保存配置（密钥留空表示不修改） |
+| POST | `/api/channels/{channel}/enable` · `/disable` | 启用 / 停用 |
+| GET | `/api/channels/{channel}/health` | 连接状态 / 最近错误 |
+| POST | `/api/channels/{channel}/test` | 测试发送到指定会话 |
+| GET | `/api/channels/{channel}/logs` | 收发与失败日志（分页） |
+| GET | `/api/im-sessions` | 外部会话 → 内部 conversation 映射 |
+| DELETE | `/api/im-sessions/{id}` | 重置映射（下条消息新建对话） |
+| GET/POST | `/api/channels/{channel}/webhook/{account_id}` | 平台回调入口（企业微信 GET 校验 / POST 收消息） |
+
+企业微信配置示例：
+
+```json
+// PUT /api/channels/wecom
+{
+  "enabled": true,
+  "config": {
+    "corp_id": "wwxxxxxxxxxxxxxxxx",
+    "agent_id": "1000001",
+    "allowed_senders": ""
+  },
+  "secrets": {
+    "secret": "应用 Secret",
+    "token": "回调 Token",
+    "encoding_aes_key": "43 位 EncodingAESKey"
+  },
+  "assistant_id": "support"
+}
+```
+
+回调按 `(channel, account_id, message_id)` 去重，平台重复推送只回答一次。
+
+---
+
 ## 其他
 
 ### GET /health
 
 ```json
-{ "status": "ok", "version": "0.6.4" }
+{ "status": "ok", "version": "0.7.2" }
 ```
 
 ### 静态资源

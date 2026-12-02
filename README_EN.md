@@ -3,11 +3,11 @@
 [中文文档](README.md) | **English**
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="License: AGPL v3"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"/></a>
   <img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python"/>
   <img src="https://img.shields.io/badge/FastAPI-0.110+-green.svg" alt="FastAPI"/>
   <img src="https://img.shields.io/badge/docker-ready-green.svg" alt="Docker"/>
-  <img src="https://img.shields.io/badge/version-0.6.4-orange.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-0.7.2-orange.svg" alt="Version"/>
 </p>
 
 **Embed an AI assistant into any web system with one line of code — conversational AI that connects users with your business.**
@@ -197,10 +197,10 @@ After startup, open the admin panel, pick a public or private model service unde
 
 ```html
 <!-- Default assistant: no assistant attribute -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.7.2"></script>
 
 <!-- Specific assistant: add data-assistant. The admin "Assistants" list gives you a copyable embed code per assistant -->
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4" data-assistant="support"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.7.2" data-assistant="support"></script>
 ```
 
 Each assistant has its own prompt, welcome message, auto-popup, appearance and collection rules (unset items inherit global settings). So **one LeadChat instance can serve many websites/systems at once**: different sites can embed different assistants, or share the same one. An unknown or disabled id silently falls back to the default assistant.
@@ -220,7 +220,7 @@ Each assistant has its own prompt, welcome message, auto-popup, appearance and c
     }
   }]);
 </script>
-<script src="http://your-server:11999/widget/leadchat.min.js?v=0.6.4"></script>
+<script src="http://your-server:11999/widget/leadchat.min.js?v=0.7.2"></script>
 <script>
   // Context can be updated at runtime (e.g. after SPA route changes)
   LeadChat.setContext({ page: "/orders/O-002", order_id: "O-002" });
@@ -475,6 +475,7 @@ v1.0 will include no billing or commercial edition. The goal is a complete, stab
 ### v1.x — Ongoing evolution
 
 - [ ] More LLM / embedding providers
+- [ ] More IM channels: Feishu (event subscription / long connection), DingTalk (internal app + Stream)
 - [ ] More knowledge connectors
 - [ ] More Action / Tool adapters
 - [ ] Workspace resource isolation
@@ -503,6 +504,6 @@ Issues and pull requests are welcome: fork → branch → commit → PR. For bac
 
 ## License
 
-Licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE), © Xi'an Zhanshang Yueming Software Technology Co., Ltd.
+Licensed under the [Apache License 2.0](LICENSE), © Xi'an Zhanshang Yueming Software Technology Co., Ltd.
 
-Key obligation: if you modify the software and make it available to users over a network (including SaaS / hosted offerings), you must make your complete modified source code available to those users under the same license. A commercial license without the AGPL obligations is available from the copyright holder on request.
+You may use, modify, and distribute this project, including for commercial purposes, provided that copyright and license notices are retained. The software is provided "AS IS", without warranties of any kind.

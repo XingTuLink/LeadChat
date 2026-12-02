@@ -29,11 +29,11 @@ function readVersion() {
   try {
     return fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim();
   } catch (e) {
-    return "0.6.4";
+    return "0.7.2";
   }
 }
 const VERSION = readVersion();
-const banner = "/*! LeadChat Widget v" + VERSION + " | AGPL-3.0 License */";
+const banner = "/*! LeadChat Widget v" + VERSION + " | Apache-2.0 License */";
 const output =
   banner +
   "\n(function(){\n'use strict';\nvar LC_CSS = " +

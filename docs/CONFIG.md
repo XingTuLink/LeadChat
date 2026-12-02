@@ -45,13 +45,6 @@
 | `RERANK_API_KEY` | 空 | Rerank 接口 Bearer Token；无鉴权的内网服务可留空 |
 | `RERANK_MODEL` | 空 | 重排模型名，如 `BAAI/bge-reranker-v2-m3` |
 | `RERANK_TIMEOUT` | `10` | 单次重排请求超时（秒），失败自动回退 RRF |
-| `SMTP_HOST` | 空 | 邮件通知 SMTP 服务器；留空时邮件渠道自动跳过 |
-| `SMTP_PORT` | `587` | SMTP 端口；465 隐式 SSL 需同时设置 `SMTP_SSL=true` |
-| `SMTP_USER` | 空 | SMTP 登录账号（无认证的内网中继可留空） |
-| `SMTP_PASSWORD` | 空 | SMTP 登录密码 / 授权码 |
-| `SMTP_FROM` | 空 | 发件人地址，留空时使用 `SMTP_USER` |
-| `SMTP_TLS` | `true` | 非 SSL 端口是否启用 STARTTLS（587 通常开启） |
-| `SMTP_SSL` | `false` | 是否使用隐式 SSL（465 端口设为 `true`，此时忽略 `SMTP_TLS`） |
 
 > ℹ️ Embedding 使用内置本地模型（all-MiniLM-L6-v2，随镜像分发，离线可用、数据不出服务器），不提供也不需要环境变量配置。该模型以英文语料为主，中文知识库也可检索，但语义效果可能弱于专用中文向量模型。
 
@@ -90,7 +83,7 @@
     context: { page: location.pathname, order_id: "O-009" }
   }]);
 </script>
-<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4"></script>
+<script src="https://chat.example.com/widget/leadchat.min.js?v=0.7.2"></script>
 ```
 
 运行期可随时调用 `LeadChat.setContext({...})` 替换上下文、`LeadChat.updateContext({...})` 合并更新（如 SPA 路由切换），详见 README「嵌入任意 Web 系统」。
@@ -259,10 +252,10 @@
 
 ```html
 <!-- 默认助手（不带标识） -->
-<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4"></script>
+<script src="https://chat.example.com/widget/leadchat.min.js?v=0.7.2"></script>
 
 <!-- 售后助手（带 data-assistant 标识，任意网站嵌入都使用该助手及其专属外观/接待） -->
-<script src="https://chat.example.com/widget/leadchat.min.js?v=0.6.4" data-assistant="support"></script>
+<script src="https://chat.example.com/widget/leadchat.min.js?v=0.7.2" data-assistant="support"></script>
 ```
 
 因此：不同网站可以嵌不同助手（官网用销售助手、售后系统用客服助手、内网用内部 Copilot），也可以多个网站共用同一个助手；标识无效或助手已停用时自动回退默认助手。

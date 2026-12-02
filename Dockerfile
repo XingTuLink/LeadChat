@@ -1,10 +1,10 @@
 ﻿FROM python:3.11-slim
 
-ARG APP_VERSION=0.6.4
+ARG APP_VERSION=0.7.2
 LABEL org.opencontainers.image.title="LeadChat" \
       org.opencontainers.image.description="Open-source Web AI Assistant：一行代码嵌入任何 Web 系统，可配置多助手 + 知识库 RAG + 业务数据采集" \
       org.opencontainers.image.version="${APP_VERSION}" \
-      org.opencontainers.image.licenses="AGPL-3.0-only"
+      org.opencontainers.image.licenses="Apache-2.0"
 
 ENV PYTHONUNBUFFERED=1
 
